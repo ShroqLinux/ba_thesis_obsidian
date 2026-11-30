@@ -1,0 +1,62 @@
+% UML use case diagram of the SEAD use case
+% include with \input{figures/use_case}
+% Needs TikZ + positioning (loaded via forest) and shapes.geometric (loaded in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\footnotesize,
+      boundary/.style={draw, thick, rounded corners=8pt, fill=blue!2},
+      usecase/.style ={draw, thick, ellipse, fill=blue!6, align=center,
+                       minimum width=2.6cm, minimum height=0.95cm, inner sep=0pt},
+      boundlbl/.style={font=\footnotesize\bfseries, anchor=north west},
+      assoc/.style   ={thick},
+      dep/.style     ={->, thick, dashed},
+      stereo/.style  ={font=\scriptsize, fill=blue!2, inner sep=1pt},
+      actor/.pic={
+        \draw[thick, fill=white] (0,0.5) circle (0.14);
+        \draw[thick] (0,0.36) -- (0,0.0)
+                     (-0.24,0.24) -- (0.24,0.24)
+                     (0,0.0) -- (-0.18,-0.34)
+                     (0,0.0) -- (0.18,-0.34);
+      },
+    ]
+    % ---------------- System boundary ----------------
+    \draw[boundary] (0,-2.5) rectangle (7.9,2.5);
+    \node[boundlbl] at (0.15,2.42) {Unmanned platform};
+
+    % ---------------- Use cases ----------------
+    \node[usecase] (sead)   at (1.75, 0.3) {Suppress enemy\\air defense};
+    \node[usecase] (plan)   at (1.75,-1.6) {Plan tasks\\onboard (HTN)};
+    \node[usecase] (locate) at (6.0, 1.6)  {Locate radar};
+    \node[usecase] (supp)   at (6.0, 0.0)  {Disrupt / destroy\\radar};
+    \node[usecase] (recov)  at (6.0,-1.6)  {Recover from node\\failure (TMR)};
+
+    % include / extend relations
+    \draw[dep] (sead) -- node[stereo, pos=0.5, right] {«include»} (plan);
+    \draw[dep] (sead) -- node[stereo, pos=0.5, sloped] {«include»} (locate);
+    \draw[dep] (sead) -- node[stereo, pos=0.5, sloped] {«include»} (supp);
+    \draw[dep] (recov) -- node[stereo, pos=0.5, above] {«extend»} (plan);
+
+    % ---------------- Actors ----------------
+    % Friendly (primary) actors on the left
+    \pic at (-1.3, 0.8) {actor};
+    \node[align=center] (cmd) at (-1.3, 0.1) {Mission\\command};
+    \pic at (-1.3,-1.5) {actor};
+    \node[align=center] (ac) at (-1.3,-2.2) {Friendly\\aircraft};
+
+    % External actor on the right
+    \pic at (9.2, 0.8) {actor};
+    \node[align=center] (ead) at (9.2, 0.1) {Enemy\\air defense};
+
+    % ---------------- Associations ----------------
+    \draw[assoc] (-1.02, 1.04) -- (sead.west);
+    \draw[assoc] (-1.02,-1.26) -- (sead.south west);
+    \draw[assoc] (8.92, 1.04) -- (locate.east);
+    \draw[assoc] (8.92, 1.04) -- (supp.east);
+  \end{tikzpicture}
+
+  \caption[UML use case diagram of the SEAD use case]{%
+    SEAD use case: onboard HTN planning, extended by TMR-based recovery from planner node failure.}
+  \label{fig:use-case}
+\end{figure}
