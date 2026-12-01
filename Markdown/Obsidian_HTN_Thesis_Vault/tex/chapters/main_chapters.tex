@@ -55,15 +55,16 @@ Before the concept is developed, it is necessary to define what assumptions it m
     correct them \parencite{milstd1553c}, so corrupted content can still
     reach a node.
 
-  \item[Reliable control plane.] Components that are responsible for coordination as well as
-    communication of the HTN and voter are assumed to work without faults, which keeps the focus on the planner nodes.
+  \item[Reliable supporing functions.] Components that are responsible for coordination as well as
+    communication (e.g distribute input, compare ouputs, supervise states) of the HTN and voter are assumed to work without faults, which keeps the focus on the planner nodes.
 
-  \item[Actors as a black box.] The actor nodes are not replicated and are
-    treated as a single component that carries out the task plan, as they
-    lie outside the redundancy concept.
+  \item[Downstream systems as a black box.] The systems that receive the
+    task plan, such as actuators, are not replicated and are treated as a
+    single component. Only the delivery of the task plan to them is
+    considered, as they lie outside the redundancy concept.
 \end{description}
 
-The concept uses TMR in its basic form. Advanced architectures \parencite{bonna_triple_2019, anwer_dynamic_2020, hamilton_adaptive-hybrid_2019} which make use of TMR as one component of the redundancy model are not modeled in full. Ideas and concepts from these architectures may be transferred to the basic model.
+The concept uses TMR in its basic form. Advanced architectures \parencite{bonna_triple_2019, anwer_dynamic_2020, hamilton_adaptive-hybrid_2019} which make use of TMR as one component of a larger redundancy model are not modeled in full. Ideas and concepts from these architectures may be transferred to the basic model.
 
 % Describe the proposed architecture and design decisions.
 
