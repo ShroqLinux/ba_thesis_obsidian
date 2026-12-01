@@ -12,9 +12,9 @@ Because the scope is focused on concept development and prototyping, the left si
 
 \input{figures/vmodel}
 
-\input{figures/ipo_model}
-
 A first step is to define the boundary of the system of interest, which is required to specify the system-level goal. Figure~\ref{fig:ipo-model} shows it as an input--process--output (IPO) model: input would come from other systems, e.g. sensors, sub-systems, etc., and needs to be received by the process. The process then passes forward its output to other sub-systems, e.g. actuators.
+
+\input{figures/ipo_model}
 
 With the boundary defined, the next question is \textit{what} actually has to be solved for with the design and which aspects have been addressed by previous work.
 Two such aspects are coordination and communication between distributed nodes, both of which have been extensively researched. \textcite{lamport_time_1978} laid the foundation for logical clocks, ``happened before'' relation, etc. Same can be said about lower level communication including but not limited to Remote Procedure Calls (RPC) and Remote Method Invocations (RMI) \parencite{steen_distributed_2025}. This shifts the focus of the problem from coordination and communication which is relevant to the foundational concepts of distributed computing, to the question of how coordination and communication need to be designed for a HTN with redundant planning. Here it is necessary to specify which target the redundant design needs to fulfill, which allows the derivation of the functional logic of coordination. Designing them requires a clear target that the system has to fulfill.
@@ -23,17 +23,47 @@ In this work, the target of the system is defined to mitigate the failure of a n
 
 \section{Assumptions and Scope}
 
+% Define the scope, assumptions, requirements, and use case.
+
 Before the concept is developed, it is necessary to define what assumptions it makes, and the conditions under which the architecture is valid.
 
-DFS is a deterministic search algorithm in good agreement with behavior per-node in a cluster of redundant nodes which run a HTN with SHOP. The reproducibility of both a deterministic process and outcome allow for a diagnosis or determination of an error when either differ from their expected behavior at runtime. This is beneficial to the design process as expected behavior can be defined offline and compared against observed behavior at runtime, so failures and recovery can be specified in advance during development.
+\begin{description}
+  \item[Deterministic planning.] All planner nodes run the same HTN domain
+    with SHOP, and the same input always produces the same task plan. Only
+    then can the voter treat identical plans as correct and any deviation
+    as a fault.
 
-While determinism ensures consistent behavior within each node, the cluster as a whole must also be predictable. In a statically configured system, the set of relevant data, participants and information are fixed and known. This means for network behavior and topology that a static cluster will be considered because it allows for full offline definition of the cluster at time of design and development for any mechanisms which TMR and HTN require.
+  \item[Identical inputs.] All planner nodes receive the same initial state
+    and goal. Determinism only leads to matching plans if the inputs match;
+    otherwise healthy nodes could disagree.
 
-Connecting this to the topic of communication within the nodes is the possibility of errors in either transmission medium or the message itself even at successful delivery at the recipient. While message delivery is defined as guaranteed between sender and recipient, it is still possible that errors occur on a bit-level due to electromagnetic variance or hardware problems in electronic components, e.g. CPU, RAM, a bus system or other which aren't a fault of the actual transmission itself. The guarantee for message delivery is assumed based on the existing standards for avionic buses, e.g. MIL-STD-1553 \parencite{milstd1553c} which defines mechanisms for retransmission and bit-level correction like parity bits, Manchester II, etc.
+  \item[Static triplex.] The cluster consists of three planner nodes that
+    are fixed at design time. No node joins during operation; a node can
+    only drop out by failing and return after a restart. Every possible
+    configuration is therefore known in advance, so failure handling and
+    recovery can be defined during development.
+
+  \item[Single failure.] At most one planner node fails at a time. A failed
+    node either stops responding or delivers a wrong plan; a node that
+    sends different plans to different recipients is not considered. With
+    one failure, the two remaining nodes still form a majority, so the
+    voter can identify the faulty node.
+
+  \item[Communication.] Messages between components always arrive, but
+    their content can be corrupted by hardware faults. Avionic buses such
+    as MIL-STD-1553 detect such errors through parity checks but do not
+    correct them \parencite{milstd1553c}, so corrupted content can still
+    reach a node.
+
+  \item[Reliable control plane.] Components that are responsible for coordination as well as
+    communication of the HTN and voter are assumed to work without faults, which keeps the focus on the planner nodes.
+
+  \item[Actors as a black box.] The actor nodes are not replicated and are
+    treated as a single component that carries out the task plan, as they
+    lie outside the redundancy concept.
+\end{description}
 
 The next design decision concerns the type of redundancy considered. Triple modular redundancy will be used as it's a foundational concept used widely in many safety-critical domains including but not limited to avionic, automotive, medical systems as stated earlier. The goal of the design concept is to enable fault-tolerance and resilience. The last part currently excluded for concept development are advanced architectures \parencite{bonna_triple_2019, anwer_dynamic_2020, hamilton_adaptive-hybrid_2019} which make use of TMR as one component of the redundancy model. Focus will instead be put on concepts from these architectures to a more basic model.
-
-% Define the scope, assumptions, requirements, and use case.
 
 % Describe the proposed architecture and design decisions.
 
