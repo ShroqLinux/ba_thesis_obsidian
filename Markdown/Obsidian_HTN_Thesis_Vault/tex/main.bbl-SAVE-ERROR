@@ -204,6 +204,59 @@
       \verb https://link.springer.com/10.1007/s44465-026-00025-0
       \endverb
     \endentry
+    \entry{usmc_sead_2001}{report}{}{}
+      \name{author}{1}{}{%
+        {{hash=2b33b6b06edd20b1ab3c835f386c4682}{%
+           family={{U.S. Marine Corps}},
+           familyi={U\bibinitperiod}}}%
+      }
+      \name{shortauthor}{1}{}{%
+        {{hash=279894b152502d156ac8d1c11e1e90b8}{%
+           family={USMC},
+           familyi={U\bibinitperiod}}}%
+      }
+      \list{institution}{1}{%
+        {Headquarters United States Marine Corps}%
+      }
+      \list{location}{1}{%
+        {Washington, DC}%
+      }
+      \strng{namehash}{279894b152502d156ac8d1c11e1e90b8}
+      \strng{fullhash}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{fullhashraw}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{bibnamehash}{279894b152502d156ac8d1c11e1e90b8}
+      \strng{authorbibnamehash}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{authornamehash}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{authorfullhash}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{authorfullhashraw}{2b33b6b06edd20b1ab3c835f386c4682}
+      \strng{shortauthorbibnamehash}{279894b152502d156ac8d1c11e1e90b8}
+      \strng{shortauthornamehash}{279894b152502d156ac8d1c11e1e90b8}
+      \strng{shortauthorfullhash}{279894b152502d156ac8d1c11e1e90b8}
+      \strng{shortauthorfullhashraw}{279894b152502d156ac8d1c11e1e90b8}
+      \field{sortinit}{5}
+      \field{sortinithash}{20e9b4b0b173788c5dace24730f47d8c}
+      \field{labelnamesource}{shortauthor}
+      \field{labeltitlesource}{title}
+      \field{day}{18}
+      \field{eid}{MCWP 3-22.2}
+      \field{langid}{english}
+      \field{month}{5}
+      \field{pagetotal}{95}
+      \field{title}{Suppression of Enemy Air Defenses ({{SEAD}})}
+      \field{type}{Marine Corps Warfighting Publication}
+      \field{urlday}{30}
+      \field{urlmonth}{11}
+      \field{urlyear}{2026}
+      \field{year}{2001}
+      \field{dateera}{ce}
+      \field{urldateera}{ce}
+      \verb{urlraw}
+      \verb https://www.marines.mil/Portals/1/Publications/MCWP%203-22.2%20Suppression%20of%20Enemy%20Air%20Defenses.pdf
+      \endverb
+      \verb{url}
+      \verb https://www.marines.mil/Portals/1/Publications/MCWP%203-22.2%20Suppression%20of%20Enemy%20Air%20Defenses.pdf
+      \endverb
+    \endentry
     \entry{Speed2018SEAD}{online}{}{}
       \name{author}{2}{}{%
         {{hash=cc354a39efddb827af7c033f3f889d4c}{%
@@ -225,8 +278,8 @@
       \strng{authornamehash}{aa4bceebe3d9e789d17a2fa94a905d76}
       \strng{authorfullhash}{aa4bceebe3d9e789d17a2fa94a905d76}
       \strng{authorfullhashraw}{aa4bceebe3d9e789d17a2fa94a905d76}
-      \field{sortinit}{4}
-      \field{sortinithash}{9381316451d1b9788675a07e972a12a7}
+      \field{sortinit}{6}
+      \field{sortinithash}{b33bc299efb3c36abec520a4c896a66d}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{abstract}{Introduction Destroying or disrupting an enemy’s air defence has long been central to any air campaign because it enables friendly air superiority/supremacy that protects friendly forces and allows freedom of movement. Without effective Suppression of Enemy Air Defence (SEAD), all other joint activities in a campaign carry a higher degree of risk. Historically, 15\% to}
@@ -275,8 +328,8 @@
       \strng{authornamehash}{085524aea513ccec5ccee2d12034f2f1}
       \strng{authorfullhash}{085524aea513ccec5ccee2d12034f2f1}
       \strng{authorfullhashraw}{085524aea513ccec5ccee2d12034f2f1}
-      \field{sortinit}{5}
-      \field{sortinithash}{20e9b4b0b173788c5dace24730f47d8c}
+      \field{sortinit}{7}
+      \field{sortinithash}{108d0be1b1bee9773a1173443802c0a3}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{shorttitle}
       \field{issn}{00043702}
@@ -305,53 +358,57 @@
       \verb https://linkinghub.elsevier.com/retrieve/pii/S0004370215000247
       \endverb
     \endentry
-    \entry{nagele_colonels_2023}{article}{}{}
+    \entry{cjcs2023ujtm}{manual}{}{}
       \name{author}{1}{}{%
-        {{hash=6fe196ba7bfe36f1c13ae0721b1ba1f8}{%
-           family={Nagele},
-           familyi={N\bibinitperiod},
-           given={Peter},
-           giveni={P\bibinitperiod}}}%
+        {{hash=02186b7ccd9c0904360310e10ec2e285}{%
+           family={{Chairman of the Joint Chiefs of Staff}},
+           familyi={C\bibinitperiod}}}%
       }
-      \strng{namehash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{fullhash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{fullhashraw}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{bibnamehash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{authorbibnamehash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{authornamehash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{authorfullhash}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \strng{authorfullhashraw}{6fe196ba7bfe36f1c13ae0721b1ba1f8}
-      \field{sortinit}{6}
-      \field{sortinithash}{b33bc299efb3c36abec520a4c896a66d}
-      \field{labelnamesource}{author}
-      \field{labeltitlesource}{shorttitle}
-      \field{day}{20}
-      \field{issn}{2813-0146}
-      \field{journaltitle}{Frontiers in Health Services}
-      \field{month}{2}
-      \field{shortjournal}{Front. Health Serv.}
-      \field{shorttitle}{Colonels and Generals, Chairs and Deans}
-      \field{title}{Colonels and Generals, Chairs and Deans: {{How}} the Military Educates Its Leaders and What We Can Learn in Academic Medicine}
-      \field{urlday}{13}
+      \name{shortauthor}{1}{}{%
+        {{hash=68de1ce6bf9beef2dccf4dff5b6ae0af}{%
+           family={CJCS},
+           familyi={C\bibinitperiod}}}%
+      }
+      \list{location}{1}{%
+        {Washington, DC}%
+      }
+      \list{publisher}{1}{%
+        {Joint Staff}%
+      }
+      \strng{namehash}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \strng{fullhash}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{fullhashraw}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{bibnamehash}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \strng{authorbibnamehash}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{authornamehash}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{authorfullhash}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{authorfullhashraw}{02186b7ccd9c0904360310e10ec2e285}
+      \strng{shortauthorbibnamehash}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \strng{shortauthornamehash}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \strng{shortauthorfullhash}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \strng{shortauthorfullhashraw}{68de1ce6bf9beef2dccf4dff5b6ae0af}
+      \field{sortinit}{8}
+      \field{sortinithash}{a231b008ebf0ecbe0b4d96dcc159445f}
+      \field{labelnamesource}{shortauthor}
+      \field{labeltitlesource}{title}
+      \field{day}{14}
+      \field{eid}{CJCSM 3500.04G}
+      \field{langid}{english}
+      \field{month}{4}
+      \field{pagetotal}{60}
+      \field{title}{Universal Joint Task Manual}
+      \field{type}{Chairman of the Joint Chiefs of Staff Manual}
+      \field{urlday}{30}
       \field{urlmonth}{11}
       \field{urlyear}{2026}
-      \field{volume}{3}
       \field{year}{2023}
       \field{dateera}{ce}
       \field{urldateera}{ce}
-      \field{pages}{1075543}
-      \range{pages}{1}
-      \verb{doi}
-      \verb 10.3389/frhs.2023.1075543
-      \endverb
-      \verb{file}
-      \verb /Users/shrey/Zotero/storage/7ZPPKKH7/Nagele - 2023 - Colonels and generals, chairs and deans How the military educates its leaders and what we can learn.pdf
-      \endverb
       \verb{urlraw}
-      \verb https://www.frontiersin.org/articles/10.3389/frhs.2023.1075543/full
+      \verb https://www.jcs.mil/Portals/36/Documents/Library/Manuals/CJCSM%203500.04G.pdf
       \endverb
       \verb{url}
-      \verb https://www.frontiersin.org/articles/10.3389/frhs.2023.1075543/full
+      \verb https://www.jcs.mil/Portals/36/Documents/Library/Manuals/CJCSM%203500.04G.pdf
       \endverb
     \endentry
     \entry{maurya_reliability_2020}{article}{}{}
@@ -375,8 +432,8 @@
       \strng{authornamehash}{3d61dd6c658fde87ede7a8d87b90c9f7}
       \strng{authorfullhash}{3d61dd6c658fde87ede7a8d87b90c9f7}
       \strng{authorfullhashraw}{3d61dd6c658fde87ede7a8d87b90c9f7}
-      \field{sortinit}{7}
-      \field{sortinithash}{108d0be1b1bee9773a1173443802c0a3}
+      \field{sortinit}{9}
+      \field{sortinithash}{0a5ebc79d83c96b6579069544c73c7d4}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{shorttitle}
       \field{abstract}{Abstract Safety‐critical systems are designed to prevent catastrophic consequences from failure, such as injury or death to humans and environmental damage. These must be carefully designed to ensure reliability requirements. The purpose of this paper is to identify the number of models in the reliability analysis of safety‐critical systems. To achieve this goal, we conducted a systematic review of 40 shortlisted studies. The selected studies are classified based on various techniques used in safety‐critical systems. This paper summarizes the literature review in the field of reliability of safety‐critical systems. The limitations of the literature are exquisitely represented. The international safety norms and applications of safety‐critical systems are discussed systematically in this paper. This paper emerges research trends, research challenges and insights of the researcher for future research direction in the area of safety‐critical systems.}
@@ -429,8 +486,8 @@
       \strng{authornamehash}{31f78432a506b64a7675c7d504b5b1c4}
       \strng{authorfullhash}{31f78432a506b64a7675c7d504b5b1c4}
       \strng{authorfullhashraw}{31f78432a506b64a7675c7d504b5b1c4}
-      \field{sortinit}{8}
-      \field{sortinithash}{a231b008ebf0ecbe0b4d96dcc159445f}
+      \field{sortinit}{1}
+      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{booktitle}{1996 {{IEEE Aerospace Applications Conference}}. {{Proceedings}}}
@@ -493,8 +550,8 @@
       \strng{authornamehash}{7838bceba491017a237f1383566577cd}
       \strng{authorfullhash}{f94ee08fb39ddfe34bf97e77291783f7}
       \strng{authorfullhashraw}{f94ee08fb39ddfe34bf97e77291783f7}
-      \field{sortinit}{8}
-      \field{sortinithash}{a231b008ebf0ecbe0b4d96dcc159445f}
+      \field{sortinit}{1}
+      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{shorttitle}
       \field{booktitle}{Proceedings. {{The}} 21st {{Digital Avionics Systems Conference}}}
@@ -569,8 +626,8 @@
       \strng{editornamehash}{6222eefb835435977bd79cab7f630e9a}
       \strng{editorfullhash}{6222eefb835435977bd79cab7f630e9a}
       \strng{editorfullhashraw}{6222eefb835435977bd79cab7f630e9a}
-      \field{sortinit}{8}
-      \field{sortinithash}{a231b008ebf0ecbe0b4d96dcc159445f}
+      \field{sortinit}{1}
+      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{booktitle}{Numerical {{Methods}} for {{Reliability}} and {{Safety Assessment}}}
@@ -627,8 +684,8 @@
       \strng{authorfullhash}{30cb8d002888a5813f000a1a4c3a0a0c}
       \strng{authorfullhashraw}{30cb8d002888a5813f000a1a4c3a0a0c}
       \field{extraname}{1}
-      \field{sortinit}{9}
-      \field{sortinithash}{0a5ebc79d83c96b6579069544c73c7d4}
+      \field{sortinit}{1}
+      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{booktitle}{Proceedings of the 16th {{International Joint Conference}} on {{Artificial Intelligence}}}
@@ -968,6 +1025,57 @@
       \verb http://ieeexplore.ieee.org/document/4569669/
       \endverb
     \endentry
+    \entry{schneider_implementing_1990}{article}{}{}
+      \name{author}{1}{}{%
+        {{hash=bd4d942d672b1b6dfd97fa9db7d08ddb}{%
+           family={Schneider},
+           familyi={S\bibinitperiod},
+           given={Fred\bibnamedelima B.},
+           giveni={F\bibinitperiod\bibinitdelim B\bibinitperiod}}}%
+      }
+      \strng{namehash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{fullhash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{fullhashraw}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{bibnamehash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{authorbibnamehash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{authornamehash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{authorfullhash}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \strng{authorfullhashraw}{bd4d942d672b1b6dfd97fa9db7d08ddb}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{shorttitle}
+      \field{abstract}{The state machine approach is a general method for implementing fault-tolerant services in distributed systems. This paper reviews the approach and describes protocols for two different failure models—Byzantine and fail stop. Systems reconfiguration techniques for removing faulty components and integrating repaired components are also discussed.}
+      \field{issn}{0360-0300, 1557-7341}
+      \field{journaltitle}{ACM Computing Surveys}
+      \field{langid}{english}
+      \field{month}{12}
+      \field{number}{4}
+      \field{shortjournal}{ACM Comput. Surv.}
+      \field{shorttitle}{Implementing Fault-Tolerant Services Using the State Machine Approach}
+      \field{title}{Implementing Fault-Tolerant Services Using the State Machine Approach: A Tutorial}
+      \field{urlday}{24}
+      \field{urlmonth}{11}
+      \field{urlyear}{2026}
+      \field{volume}{22}
+      \field{year}{1990}
+      \field{dateera}{ce}
+      \field{urldateera}{ce}
+      \field{pages}{299\bibrangedash 319}
+      \range{pages}{21}
+      \verb{doi}
+      \verb 10.1145/98163.98167
+      \endverb
+      \verb{file}
+      \verb /Users/shrey/Zotero/storage/TJ5926ZW/Schneider - 1990 - Implementing fault-tolerant services using the state machine approach a tutorial.pdf
+      \endverb
+      \verb{urlraw}
+      \verb https://dl.acm.org/doi/10.1145/98163.98167
+      \endverb
+      \verb{url}
+      \verb https://dl.acm.org/doi/10.1145/98163.98167
+      \endverb
+    \endentry
     \entry{koren_fault-tolerant_2021}{book}{}{}
       \name{author}{2}{}{%
         {{hash=74ad9196f94dfd019c5f0cad127d031a}{%
@@ -995,8 +1103,8 @@
       \strng{authornamehash}{b594dc29e8c636a0d34bf6449607c238}
       \strng{authorfullhash}{b594dc29e8c636a0d34bf6449607c238}
       \strng{authorfullhashraw}{b594dc29e8c636a0d34bf6449607c238}
-      \field{sortinit}{1}
-      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{edition}{Second edition}
@@ -1033,8 +1141,8 @@
       \strng{authornamehash}{6084ae73c2755f1f7196908c2015e9ca}
       \strng{authorfullhash}{6ebeb5c0e3efbc06321efd0114b995d5}
       \strng{authorfullhashraw}{6ebeb5c0e3efbc06321efd0114b995d5}
-      \field{sortinit}{1}
-      \field{sortinithash}{4f6aaa89bab872aa0999fec09ff8e98a}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{shorttitle}
       \field{issn}{1383-4649, 1573-157X}
@@ -1269,8 +1377,8 @@
       \strng{authornamehash}{fb75206f1426de42bc86f9fa6a04996e}
       \strng{authorfullhash}{fb75206f1426de42bc86f9fa6a04996e}
       \strng{authorfullhashraw}{fb75206f1426de42bc86f9fa6a04996e}
-      \field{sortinit}{2}
-      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{sortinit}{3}
+      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{issn}{18792391}
@@ -1319,8 +1427,8 @@
       \strng{authornamehash}{96a507d39da9927066afc1d5adf414c2}
       \strng{authorfullhash}{96a507d39da9927066afc1d5adf414c2}
       \strng{authorfullhashraw}{96a507d39da9927066afc1d5adf414c2}
-      \field{sortinit}{2}
-      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{sortinit}{3}
+      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{issn}{00189340}
@@ -1346,6 +1454,61 @@
       \endverb
       \verb{url}
       \verb http://ieeexplore.ieee.org/document/324541/
+      \endverb
+    \endentry
+    \entry{kossiakoff_systems_2020}{book}{}{}
+      \name{author}{4}{}{%
+        {{hash=66c1ef390cab009e1a10aa94b542fc6c}{%
+           family={Kossiakoff},
+           familyi={K\bibinitperiod},
+           given={Alexander},
+           giveni={A\bibinitperiod}}}%
+        {{hash=6b29b9a8f6eb3aa6275552dbba916aaa}{%
+           family={Seymour},
+           familyi={S\bibinitperiod},
+           given={Samuel\bibnamedelima J.},
+           giveni={S\bibinitperiod\bibinitdelim J\bibinitperiod}}}%
+        {{hash=8a8fddea79b046f1fc987b1f559d35d4}{%
+           family={Flanigan},
+           familyi={F\bibinitperiod},
+           given={David\bibnamedelima A.},
+           giveni={D\bibinitperiod\bibinitdelim A\bibinitperiod}}}%
+        {{hash=325effd12653def1d7de3136ae4353e1}{%
+           family={Biemer},
+           familyi={B\bibinitperiod},
+           given={Steven\bibnamedelima M.},
+           giveni={S\bibinitperiod\bibinitdelim M\bibinitperiod}}}%
+      }
+      \list{location}{1}{%
+        {Hoboken, NJ}%
+      }
+      \list{publisher}{1}{%
+        {John Wiley \& Sons, Inc}%
+      }
+      \strng{namehash}{a6cc20ffc9138ea286999bb8abc69529}
+      \strng{fullhash}{3d36213e35bc3021ad9f82221dd54791}
+      \strng{fullhashraw}{3d36213e35bc3021ad9f82221dd54791}
+      \strng{bibnamehash}{3d36213e35bc3021ad9f82221dd54791}
+      \strng{authorbibnamehash}{3d36213e35bc3021ad9f82221dd54791}
+      \strng{authornamehash}{a6cc20ffc9138ea286999bb8abc69529}
+      \strng{authorfullhash}{3d36213e35bc3021ad9f82221dd54791}
+      \strng{authorfullhashraw}{3d36213e35bc3021ad9f82221dd54791}
+      \field{sortinit}{3}
+      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{shorttitle}
+      \field{abstract}{"Systems Engineering Principles and Practice continues to be a national standard textbook for the study of traditional systems engineering for advanced undergraduate and graduate students. It addresses the need for an introductory overview, first-text for the development and acquisition of complex technical systems. The material is organized in a way that teaches the reader how to think like a systems engineer and carry out best practices in the field. Since systems engineering is still developing as a discipline, there have been new concepts and practices that have entered the field since the text was originally published in 2003, and the second edition in 2011. An increasing number of students with diverse backgrounds and professions have used the text, leading to the need for new topics, expansion, integration and clarification. The proposed third edition is developed by two authors of the second edition and a new author, to upgrade this unique interdisciplinary guide to communicate the principles of good practice and alternative approaches to accomplish systems engineering goals"--}
+      \field{edition}{Third edition}
+      \field{isbn}{978-1-119-51669-9 978-1-119-51670-5 978-1-119-51667-5 978-1-119-51666-8}
+      \field{langid}{english}
+      \field{pagetotal}{1}
+      \field{series}{Wiley Series in Systems Engineering and Management}
+      \field{shorttitle}{Systems Engineering}
+      \field{title}{Systems Engineering: Principles and Practice}
+      \field{year}{2020}
+      \field{dateera}{ce}
+      \verb{file}
+      \verb /Users/shrey/Zotero/storage/VQURBCAK/Kossiakoff et al. - 2020 - Systems engineering principles and practice.pdf
       \endverb
     \endentry
     \entry{lamport_time_1978}{article}{}{}
@@ -1614,117 +1777,6 @@
       \verb https://www.mdpi.com/2079-9292/8/11/1266
       \endverb
     \endentry
-    \entry{kossiakoff_systems_2020}{book}{}{}
-      \name{author}{4}{}{%
-        {{hash=66c1ef390cab009e1a10aa94b542fc6c}{%
-           family={Kossiakoff},
-           familyi={K\bibinitperiod},
-           given={Alexander},
-           giveni={A\bibinitperiod}}}%
-        {{hash=6b29b9a8f6eb3aa6275552dbba916aaa}{%
-           family={Seymour},
-           familyi={S\bibinitperiod},
-           given={Samuel\bibnamedelima J.},
-           giveni={S\bibinitperiod\bibinitdelim J\bibinitperiod}}}%
-        {{hash=8a8fddea79b046f1fc987b1f559d35d4}{%
-           family={Flanigan},
-           familyi={F\bibinitperiod},
-           given={David\bibnamedelima A.},
-           giveni={D\bibinitperiod\bibinitdelim A\bibinitperiod}}}%
-        {{hash=325effd12653def1d7de3136ae4353e1}{%
-           family={Biemer},
-           familyi={B\bibinitperiod},
-           given={Steven\bibnamedelima M.},
-           giveni={S\bibinitperiod\bibinitdelim M\bibinitperiod}}}%
-      }
-      \list{location}{1}{%
-        {Hoboken, NJ}%
-      }
-      \list{publisher}{1}{%
-        {John Wiley \& Sons, Inc}%
-      }
-      \strng{namehash}{a6cc20ffc9138ea286999bb8abc69529}
-      \strng{fullhash}{3d36213e35bc3021ad9f82221dd54791}
-      \strng{fullhashraw}{3d36213e35bc3021ad9f82221dd54791}
-      \strng{bibnamehash}{3d36213e35bc3021ad9f82221dd54791}
-      \strng{authorbibnamehash}{3d36213e35bc3021ad9f82221dd54791}
-      \strng{authornamehash}{a6cc20ffc9138ea286999bb8abc69529}
-      \strng{authorfullhash}{3d36213e35bc3021ad9f82221dd54791}
-      \strng{authorfullhashraw}{3d36213e35bc3021ad9f82221dd54791}
-      \field{sortinit}{3}
-      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
-      \field{labelnamesource}{author}
-      \field{labeltitlesource}{shorttitle}
-      \field{abstract}{"Systems Engineering Principles and Practice continues to be a national standard textbook for the study of traditional systems engineering for advanced undergraduate and graduate students. It addresses the need for an introductory overview, first-text for the development and acquisition of complex technical systems. The material is organized in a way that teaches the reader how to think like a systems engineer and carry out best practices in the field. Since systems engineering is still developing as a discipline, there have been new concepts and practices that have entered the field since the text was originally published in 2003, and the second edition in 2011. An increasing number of students with diverse backgrounds and professions have used the text, leading to the need for new topics, expansion, integration and clarification. The proposed third edition is developed by two authors of the second edition and a new author, to upgrade this unique interdisciplinary guide to communicate the principles of good practice and alternative approaches to accomplish systems engineering goals"--}
-      \field{edition}{Third edition}
-      \field{isbn}{978-1-119-51669-9 978-1-119-51670-5 978-1-119-51667-5 978-1-119-51666-8}
-      \field{langid}{english}
-      \field{pagetotal}{1}
-      \field{series}{Wiley Series in Systems Engineering and Management}
-      \field{shorttitle}{Systems Engineering}
-      \field{title}{Systems Engineering: Principles and Practice}
-      \field{year}{2020}
-      \field{dateera}{ce}
-      \verb{file}
-      \verb /Users/shrey/Zotero/storage/VQURBCAK/Kossiakoff et al. - 2020 - Systems engineering principles and practice.pdf
-      \endverb
-    \endentry
-    \entry{viotti_consistency_2017}{article}{}{}
-      \name{author}{2}{}{%
-        {{hash=aa7fe32cc6db1745a14ad74da154a585}{%
-           family={Viotti},
-           familyi={V\bibinitperiod},
-           given={Paolo},
-           giveni={P\bibinitperiod}}}%
-        {{hash=315162164fd9e68fe8c921224a6af08d}{%
-           family={Vukolić},
-           familyi={V\bibinitperiod},
-           given={Marko},
-           giveni={M\bibinitperiod}}}%
-      }
-      \strng{namehash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{fullhash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{fullhashraw}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{bibnamehash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{authorbibnamehash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{authornamehash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{authorfullhash}{28524c45bdfc050296049c1ee2d43c28}
-      \strng{authorfullhashraw}{28524c45bdfc050296049c1ee2d43c28}
-      \field{sortinit}{3}
-      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
-      \field{labelnamesource}{author}
-      \field{labeltitlesource}{title}
-      \field{abstract}{Over the years, different meanings have been associated with the word consistency in the distributed systems community. While in the ’80s “consistency” typically meant strong consistency , later defined also as linearizability , in recent years, with the advent of highly available and scalable systems, the notion of “consistency” has been at the same time both weakened and blurred. In this article, we aim to fill the void in the literature by providing a structured and comprehensive overview of different consistency notions that appeared in distributed systems, and in particular storage systems research, in the last four decades. We overview more than 50 different consistency notions, ranging from linearizability to eventual and weak consistency, defining precisely many of these, in particular where the previous definitions were ambiguous. We further provide a partial order among different consistency predicates, ordering them by their semantic “strength,” which we believe will be useful in future research. Finally, we map the consistency semantics to different practical systems and research prototypes. The scope of this article is restricted to non-transactional semantics, that is, those that apply to single storage object operations. As such, our article complements the existing surveys done in the context of transactional, database consistency semantics.}
-      \field{day}{31}
-      \field{issn}{0360-0300, 1557-7341}
-      \field{journaltitle}{ACM Computing Surveys}
-      \field{langid}{english}
-      \field{month}{3}
-      \field{number}{1}
-      \field{shortjournal}{ACM Comput. Surv.}
-      \field{title}{Consistency in {{Non-Transactional Distributed Storage Systems}}}
-      \field{urlday}{19}
-      \field{urlmonth}{11}
-      \field{urlyear}{2026}
-      \field{volume}{49}
-      \field{year}{2017}
-      \field{dateera}{ce}
-      \field{urldateera}{ce}
-      \field{pages}{1\bibrangedash 34}
-      \range{pages}{34}
-      \verb{doi}
-      \verb 10.1145/2926965
-      \endverb
-      \verb{file}
-      \verb /Users/shrey/Zotero/storage/IJM75PP9/Viotti and Vukolić - 2017 - Consistency in Non-Transactional Distributed Storage Systems.pdf
-      \endverb
-      \verb{urlraw}
-      \verb https://dl.acm.org/doi/10.1145/2926965
-      \endverb
-      \verb{url}
-      \verb https://dl.acm.org/doi/10.1145/2926965
-      \endverb
-    \endentry
     \entry{mitra_common-mode_2000}{article}{}{}
       \name{author}{3}{}{%
         {{hash=6f04d9a5e2374bd9de28c9ad82ecccab}{%
@@ -1751,8 +1803,8 @@
       \strng{authornamehash}{dc11c85b62e48f5b41f540c91df0c2d4}
       \strng{authorfullhash}{f8ccb109a0406750bb834bd79cae7671}
       \strng{authorfullhashraw}{f8ccb109a0406750bb834bd79cae7671}
-      \field{sortinit}{3}
-      \field{sortinithash}{ad6fe7482ffbd7b9f99c9e8b5dccd3d7}
+      \field{sortinit}{4}
+      \field{sortinithash}{9381316451d1b9788675a07e972a12a7}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{shorttitle}
       \field{issn}{00189529}
@@ -1828,7 +1880,6 @@
     \endentry
   \enddatalist
   \missing{hodson_failure-tolerant_2024}
-  \missing{schneider_1990}
 \endrefsection
 \endinput
 

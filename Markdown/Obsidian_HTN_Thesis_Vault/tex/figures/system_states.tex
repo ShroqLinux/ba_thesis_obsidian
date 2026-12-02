@@ -1,4 +1,4 @@
-% Node state machine (UML style) -- include with \input{chapters/node_states}
+% TMR system state machine (UML style) -- include with \input{figures/node_states}
 % Needs only TikZ + the positioning library (already loaded via forest in main.tex)
 \begin{figure}[H]
   \centering
@@ -12,7 +12,7 @@
       final/.style ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
                      path picture={\fill (path picture bounding box.center) circle (3.5pt);}},
       trans/.style ={->, thick},
-      lbl/.style   ={font=\scriptsize\itshape, text=black!70},
+      lbl/.style   ={font=\scriptsize\itshape, text=black!70, align=center},
     ]
     % States
     \node[state]                       (act)  {Active};
@@ -22,18 +22,13 @@
     \node[fail,  below=1.8cm of act]   (flt)  {Failure};
 
     % Transitions
-    \draw[trans] (ini) -- node[lbl, right] {start-up} (act);
+    \draw[trans] (ini) -- node[lbl, right] {system start-up} (act);
     \draw[trans] (act) -- node[lbl, above] {mission end} (fin);
-    \draw[trans] (act) -- node[lbl, right] {fault detected} (flt);
-    \draw[trans] (flt) -| node[lbl, below, pos=0.25] {recovered} (stb);
-    \draw[trans] (stb) -- node[lbl, above] {reintegrated} (act);
+    \draw[trans] (act) -- node[lbl, right] {node failure\\detected} (flt);
+    \draw[trans] (flt) -| node[lbl, below, pos=0.25] {recovery started} (stb);
+    \draw[trans] (stb) -- node[lbl, above] {normal operation\\resumes} (act);
   \end{tikzpicture}
 
-  \caption[State machine of a redundant node]{%
-    State machine of a redundant node. After start-up the node is
-    \emph{Active}. When a fault is detected it enters \emph{Failure} and is
-    excluded from the redundancy set. Once recovered it waits in
-    \emph{Standby} until it is reintegrated as an active node. The node
-    leaves the state machine when the mission ends.}
-  \label{fig:node-states}
+  \caption{System states of the TMR cluster.}
+  \label{fig:system-states}
 \end{figure}

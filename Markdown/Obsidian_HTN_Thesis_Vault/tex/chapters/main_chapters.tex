@@ -70,11 +70,11 @@ The concept uses TMR in its basic form. Advanced architectures \parencite{bonna_
 
 \section{System States}
 
-As an initial approach, it is useful to consider what is generally required for a TMR node cluster before specifying it further to a HTN. Firstly, it is to be defined what an expected normal mode of operation must fulfill and which functionality it performs. The second mode of operation is the response to a failure that has occurred during normal operation. In any distributed system, this requires state synchronization in the system. Dependent on the type of synchronization that is used in the system \parencite{viotti_consistency_2017}, it needs to be defined which components must be synchronized and in what manner. This will be defined later in component definition. As a start, three system states will be defined: Active, Failure and Standby.
+As an initial approach, it is useful to consider what is generally required for a TMR cluster. It must operate normally, and it must respond when something fails. Firstly, it is to be defined what an expected normal mode of operation must fulfill and which functionality it performs. The second mode of operation is the detection of a failure that has occurred during normal operation. After this, a third mode is required for recovery, where the system must wait to return to normal operation. As a start, three system states will be defined as depicted in figure \ref{fig:system-states}: Active, Failure and Standby.
 
-Active is the expected system behavior during normal operation where input data is received, passed to HTN worker nodes, a result is determined and forwarded as output. The third system state is Standby which would be during system recovery where all other components must wait until normal operation may resume, upon which the system transitions again to Active state.
+\input{figures/system_states}
 
-\input{figures/node_states}
+Active is the expected system behavior during normal operation where the system performs its actual function. How this function is carried out is described in the following section.
 
 \section{Functional Logic}
 
