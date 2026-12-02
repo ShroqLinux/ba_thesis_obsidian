@@ -78,7 +78,9 @@ Active is the expected system behavior during normal operation where the system 
 
 \section{Functional Logic}
 
-For functional logic, the basis for TMR is to use a voter to mask faults. One principle found in best practices can be applied here by providing each component only with the necessary information that it requires for the functions it is defined for. This connects later to the next part: common interfaces and exchange of information between components.
+For functional logic, the basis for TMR is to use a voter to mask faults. This means that during normal operation, the system runs in voting cycles. The input data is distributed to all worker nodes, which process it in parallel; their results are passed to the voter and the output is forwarded.
+
+\input{figures/voting_cycle_general}
 
 In Active state, synchronization is needed at different points during normal operation.
 Input data may be received from different sources at varying times and potential delays are also involved. Therefore a synchronization point \(sync1\) is defined at the start of the process. The worker nodes themselves may have different execution times until completion of their task. This is the second synchronization point \(sync2\). Then before the output data can be sent forward, a third synchronization point \(sync3\) is required from TMR voter resolution to the decision of how the voter result is to be used.
