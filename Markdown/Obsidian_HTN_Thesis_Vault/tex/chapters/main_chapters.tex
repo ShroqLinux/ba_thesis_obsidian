@@ -116,11 +116,11 @@ Figure ~\ref{fig:function-allocation} shows the four components of the TMR clust
 
 \input{figures/interfaces}
 
-As a starting point, the following architecture concept in figure~\ref{fig:architecture} will be used as a reference.
+The components defined so far fall into two groups with different roles. The dispatcher, voter and monitor coordinate the system, while the worker nodes carry out the computation. This helps in separatinhg the data plane from the control plane, which is useful to centralize the control logic \parencite{kurose_computer_2017}. The control plane is responsible for the system's behavior, while the data plane carries out the actual computation. This separation allows for a more modular design, where the control logic can be modified or replaced without affecting the computation, and vice versa. As a starting point, the following architecture concept in figure~\ref{fig:architecture} will be used as a reference.
 
 \input{figures/architecture}
 
-Necessary components at control plane level for a hierarchical task network include a dispatcher for the initial state and goal, state monitoring (e.g. monitor or observer) of worker nodes and a voter per redundant component.
+In the architecture, the voter simply compares three task plans. A task plan, however, is a an ordered sequence of tasks with their parameters. What exactly the voter compares has direct consequences: comparing complete task plans is fast but only reveals that the nodes disagree, while comparing the plans task by task shows where and in which node the disagreement occurs, at a cost of more computation.
 
 \subsection{Voter}
 During offline development, it is possible to define the task tree (compound task -> subtasks) which would be searched through using DFS. DFS is a deterministic search algorithm and would lead to the same exact search path every time when given the same set of input parameters - in the case of SHOP planners this is the initial world state. What is possible is that tasks are assigned IDs which can be passed with their parameters to a hash function. The voter can match hashes.
