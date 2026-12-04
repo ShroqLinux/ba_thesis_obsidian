@@ -114,6 +114,8 @@ With the functional logic defined, the next step of the top-down approach, follo
 
 Figure ~\ref{fig:function-allocation} shows the four components of the TMR cluster together with the functions allocated to them. The three worker nodes perform the planning itself, while the voter determines the result, the dispatcher coordinates start and end of each cycle, and the monitor supervises the liveness and state of the worker nodes. With every function assigned to a component, it is fixed which component is responsible for which function. Most of these functions, however, depend on information from other components: the worker nodes need the input distributed by the dispatcher, the voter needs the task plans from the worker nodes, and the monitor needs their heartbeat messages. The interfaces between the components are therefore derived directly from the allocated functions. To define them precisely, each interface is described as a contract, which states what a component requires from others and what it guarantees to provide in return. This is a common design principle in software engineering \parencite{sommerville_software_2011}.
 
+\input{figures/interfaces}
+
 As a starting point, the following architecture concept in figure~\ref{fig:architecture} will be used as a reference.
 
 \input{figures/architecture}
