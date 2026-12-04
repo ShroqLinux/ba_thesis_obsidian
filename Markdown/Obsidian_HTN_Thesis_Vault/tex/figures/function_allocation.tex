@@ -1,0 +1,58 @@
+% Function allocation to the components of the TMR cluster
+% include with \input{figures/function_allocation}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  % one function per line, bullet with hanging indent
+  \newcommand{\fn}[1]{\par\hangindent=1em\hangafter=1\noindent
+    \makebox[1em][l]{\textbullet}#1}
+  \begin{tikzpicture}[
+      font=\footnotesize,
+      hdr/.style ={draw, thick, minimum width=7.6cm, minimum height=0.65cm,
+                   font=\small\bfseries, anchor=north},
+      body/.style={draw, thick, text width=7.2cm, minimum width=7.6cm,
+                   minimum height=3.15cm, inner sep=5pt, anchor=north,
+                   align=left},
+      ctrl/.style={fill=blue!6},
+      data/.style={fill=orange!8},
+    ]
+    % ---------------- Worker nodes (replicated, shown as stack) ----------------
+    \foreach \d in {0.16,0.08}
+      \draw[thick, fill=orange!8] (-3.8+\d,0.0+\d) rectangle (3.8+\d,-3.8+\d);
+    \node[hdr, data]  (wh) at (0,0)          {Worker nodes (\(\times 3\))};
+    \node[body, data] (wb) at (wh.south)     {\fn{Receive initial state and goal}
+      \fn{Compute task plan (HTN with SHOP)}
+      \fn{Send task plan to the voter}
+      \fn{Send periodic heartbeat messages}
+      \fn{Clear state on halt}
+      \fn{Broadcast ready signal after restart}};
+
+    % ---------------- Voter ----------------
+    \node[hdr, ctrl]  (vh) at (8.2,0)        {Voter};
+    \node[body, ctrl] (vb) at (vh.south)     {\fn{Receive task plans of all worker nodes}
+      \fn{Determine majority result}
+      \fn{Pass vote result to the dispatcher}
+      \fn{Clear state on halt}};
+
+    % ---------------- Dispatcher ----------------
+    \node[hdr, ctrl]  (dh) at (0,-4.35)       {Dispatcher};
+    \node[body, ctrl] (db) at (dh.south)     {\fn{Collect input data from all sources}
+      \fn{Distribute identical input to the workers}
+      \fn{Decide whether the vote result can be used}
+      \fn{Forward voted plan to downstream systems}
+      \fn{Discard unusable result}
+      \fn{Halt cycle on failure broadcast}
+      \fn{Restart cycle after ready signal}};
+
+    % ---------------- Monitor ----------------
+    \node[hdr, ctrl]  (mh) at (8.2,-4.35)     {Monitor};
+    \node[body, ctrl] (mb) at (mh.south)     {\fn{Receive heartbeat messages}
+      \fn{Run a timer for each worker node}
+      \fn{Declare node failed on timer expiry}
+      \fn{Broadcast halt and clear state}
+      \fn{Receive ready signal after restart}};
+  \end{tikzpicture}
+
+  \caption{Allocation of functions to the components of the TMR cluster.}
+  \label{fig:function-allocation}
+\end{figure}
