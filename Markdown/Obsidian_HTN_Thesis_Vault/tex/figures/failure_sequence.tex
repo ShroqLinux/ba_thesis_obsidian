@@ -1,0 +1,79 @@
+% Failure detection and recovery (UML sequence diagram)
+% include with \input{figures/failure_sequence}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=0.9cm, y=0.8cm,
+      >=latex,
+      font=\footnotesize,
+      head/.style  ={draw, thick, fill=blue!6, rounded corners=2pt,
+                     minimum width=1.7cm, minimum height=0.6cm, align=center,
+                     inner sep=2pt},
+      life/.style  ={dashed, black!45},
+      msg/.style   ={->, thick},
+      mlbl/.style  ={font=\scriptsize, fill=white, inner sep=1pt},
+      act/.style   ={draw, fill=black!8, minimum width=1.6cm, align=center,
+                     font=\scriptsize, rounded corners=2pt, inner sep=1.5pt},
+      phase/.style ={font=\footnotesize\bfseries, rotate=90, text=black!60},
+      sep/.style   ={black!35, thin},
+      rcv/.style   ={circle, fill=black, inner sep=0pt, minimum size=2.5pt},
+    ]
+    % Lifeline positions
+    \def\xa{0} \def\xb{2.6} \def\xc{5.2} \def\xm{8.0} \def\xv{10.6}
+    \def\ybot{-9.8}
+
+    % Heads
+    \node[head] (n1) at (\xa,0) {Worker\\node 1};
+    \node[head] (n2) at (\xb,0) {Worker\\node 2};
+    \node[head] (n3) at (\xc,0) {Worker\\node 3};
+    \node[head] (mo) at (\xm,0) {Monitor};
+    \node[head] (vo) at (\xv,0) {Voter};
+
+    % Lifelines (node 1 is interrupted by its failure)
+    \draw[life] (n1.south) -- (\xa,-2.3);
+    \draw[life, black!20] (\xa,-2.3) -- (\xa,-5.5);
+    \draw[life] (\xa,-7.0) -- (\xa,\ybot);
+    \foreach \x/\n in {\xb/n2,\xc/n3,\xm/mo,\xv/vo}
+      \draw[life] (\n.south) -- (\x,\ybot);
+
+    % Phase separators and labels
+    \foreach \y in {-3.4,-5.1,-8.25}
+      \draw[sep] (-1.9,\y) -- (11.8,\y);
+    \node[phase] at (-1.55,-1.85) {Active};
+    \node[phase] at (-1.55,-4.25) {Failure};
+    \node[phase] at (-1.55,-6.65) {Standby};
+    \node[phase] at (-1.55,-9.05) {Active};
+
+    % --- Active: periodic heartbeats ---
+    \draw[msg] (\xa,-1.0) -- node[mlbl, above, pos=0.15] {heartbeat} (\xm,-1.0);
+    \draw[msg] (\xb,-1.35) -- (\xm,-1.35);
+    \draw[msg] (\xc,-1.7) -- (\xm,-1.7);
+
+    % Node 1 fails
+    \draw[red!70!black, very thick] (\xa-0.2,-2.1) -- (\xa+0.2,-2.5)
+                                    (\xa-0.2,-2.5) -- (\xa+0.2,-2.1);
+    \node[font=\scriptsize\itshape, text=red!70!black, anchor=west]
+      at (\xa+0.3,-2.3) {failure};
+
+    \draw[msg] (\xb,-2.7) -- (\xm,-2.7);
+    \draw[msg] (\xc,-3.0) -- (\xm,-3.0);
+
+    % --- Failure: timeout and broadcast ---
+    \node[act, minimum width=1.9cm] at (\xm,-3.85) {timer expired:\\node 1 unresponsive};
+    \draw[msg] (\xm,-4.88) -- node[mlbl, above, pos=0.22] {halt, clear state} (\xb,-4.88);
+    \node[rcv] at (\xc,-4.88) {};
+    \draw[msg] (\xm,-4.88) -- (\xv,-4.88);
+
+    % --- Standby: restart and wait ---
+    \node[act, minimum height=1.05cm] at (\xa,-6.25) {restart};
+    \foreach \x in {\xb,\xc,\xv}
+      \node[act] at (\x,-5.9) {cleared,\\waiting};
+    \draw[msg] (\xa,-7.55) -- node[mlbl, above, pos=0.125] {ready} (\xv,-7.55);
+    \foreach \x in {\xb,\xc,\xm}
+      \node[rcv] at (\x,-7.55) {};
+  \end{tikzpicture}
+
+  \caption{Failure detection and recovery of a worker node.}
+  \label{fig:failure-sequence}
+\end{figure}

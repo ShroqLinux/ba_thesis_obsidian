@@ -1,0 +1,78 @@
+% TMR voting cycle with swimlanes (UML activity diagram)
+% include with \input{chapters/voting_cycle}
+% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=0.95cm, y=1.3cm,
+      >=latex,
+      font=\small,
+      action/.style ={draw, thick, rounded corners=6pt, fill=blue!6, align=center,
+                      minimum width=1.9cm, minimum height=0.8cm, inner sep=2pt},
+      init/.style   ={circle, fill=black, inner sep=0pt, minimum size=9pt},
+      final/.style  ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
+                      path picture={\fill (path picture bounding box.center) circle (3.5pt);}},
+      decision/.style={diamond, draw, thick, aspect=1, inner sep=0pt, minimum size=0.8cm},
+      bar/.style    ={fill=black, minimum width=4pt, minimum height=1.3cm, inner sep=0pt},
+      flow/.style   ={->, thick},
+      sync/.style   ={dashed, black!55},
+      synclbl/.style={font=\small, text=black!70},
+      lane/.style   ={font=\small\bfseries, rotate=90, text=black!65},
+    ]
+    % ---------------- Swimlanes ----------------
+    \draw[black!40] (-1.0,-3.0) rectangle (15.1,3.0);
+    \draw[black!40] (-1.0, 1.0) -- (15.1, 1.0);
+    \draw[black!40] (-1.0,-1.0) -- (15.1,-1.0);
+    \draw[black!40] (-0.35,-3.0) -- (-0.35,3.0);
+    \node[lane] at (-0.68, 2.0) {Dispatcher};
+    \node[lane] at (-0.68, 0.0) {Worker nodes};
+    \node[lane] at (-0.68,-2.0) {Voter};
+
+    % ---------------- Nodes ----------------
+    \node[init]     (ini)  at (0.2, 2.0)  {};
+    \node[bar]      (bar)  at (1.5, 2.0)  {};
+    \node[action]   (dist) at (3.4, 2.0)  {Distribute\\input};
+    \node[action]   (wrk)  at (6.1, 0.0)  {Worker nodes\\process};
+    \node[action]   (vot)  at (8.7,-1.8)  {Voter\\resolution};
+    \node[decision] (dec)  at (10.95,-1.8) {};
+    \node[action]   (fwd)  at (12.65, 2.45) {Forward plan};
+    \node[action, fill=red!8] (dis) at (12.65, 1.45) {Discard result};
+    \node[final]    (f1)   at (14.7, 2.45) {};
+    \node[final]    (f2)   at (14.7, 1.45) {};
+
+    \node[font=\small, align=center, below=2pt of dec] {Use vote\\result};
+
+    % ---------------- Flow ----------------
+    % Input data from several sources, joined by the dispatcher
+    \coordinate (split) at (0.75, 2.0);
+    \draw[thick] (ini) -- (split);
+    \draw[flow] (split) |- ([yshift= 0.42cm]bar.west);
+    \draw[flow] (split) --  (bar.west);
+    \draw[flow] (split) |- ([yshift=-0.42cm]bar.west);
+    \node[font=\scriptsize, text=black!70] at (0.85, 1.35) {input data};
+
+    \draw[flow] (bar) -- (dist);
+    \draw[flow] (dist.south) |- (wrk.west);
+    \draw[flow] (wrk.south)  |- (vot.west);
+    \draw[flow] (vot) -- (dec);
+    \draw[flow] (dec.north) |- node[left, pos=0.2] {yes} (fwd.west);
+    \draw[flow] (dec.east) -| node[below, pos=0.25] {no} (dis.south);
+    \draw[flow] (fwd) -- (f1);
+    \draw[flow] (dis) -- (f2);
+
+    % ---------------- Synchronisation points ----------------
+    \foreach \x/\name in {2.05/sync1, 7.55/sync2, 9.95/sync3} {
+      \draw[sync] (\x, 3.0) -- (\x,-3.0);
+      \node[synclbl, below] at (\x,-3.0) {\name};
+    }
+  \end{tikzpicture}
+
+  \caption[Activity diagram of one TMR voting cycle]{%
+    Activity diagram of one TMR voting cycle. The dispatcher collects the
+    input data and distributes it to all worker nodes, whose results are
+    passed to the voter. Depending on the vote, the dispatcher forwards
+    the task plan or discards the result. The dashed lines
+    \emph{sync1}--\emph{sync3} mark the synchronization points between
+    the stages.}
+  \label{fig:voting-cycle}
+\end{figure}
