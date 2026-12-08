@@ -1,0 +1,55 @@
+% Risk of a progressive voter in the SEAD scenario
+% include with \input{figures/progressive_risk}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      task/.style ={draw, thick, rounded corners=3pt, fill=orange!8,
+                    minimum width=2.9cm, minimum height=0.7cm, font=\small\itshape},
+      stat/.style ={draw, rounded corners=2pt, minimum width=2.9cm,
+                    minimum height=0.55cm, font=\footnotesize},
+      ok/.style   ={stat, fill=green!12, draw=green!45!black},
+      fail/.style ={stat, fill=red!15, draw=red!60!black},
+      none/.style ={stat, fill=black!4, draw=black!35, text=black!55},
+      rlbl/.style ={font=\footnotesize\bfseries, anchor=east, text=black!70},
+      flow/.style ={->, thick},
+    ]
+    % ---------------- Row labels ----------------
+    \node[rlbl] at (-1.7, 0)    {Plan};
+    \node[rlbl] at (-1.7,-1.15) {Verification};
+    \node[rlbl] at (-1.7,-2.15) {Execution};
+
+    % ---------------- Tasks in plan order ----------------
+    \node[task] (t1) at (0,0)   {act-as-decoy};
+    \node[task] (t2) at (3.5,0) {listen-passively};
+    \node[task] (t3) at (7.0,0) {suppress-radar};
+    \draw[flow] (t1) -- (t2);
+    \draw[flow] (t2) -- (t3);
+
+    % ---------------- Verification ----------------
+    \node[ok]   (v1) at (0,  -1.15) {verified};
+    \node[fail] (v2) at (3.5,-1.15) {verification failed};
+    \node[none] (v3) at (7.0,-1.15) {not verified};
+
+    % ---------------- Execution ----------------
+    \node[ok]   (e1) at (0,  -2.15) {executed};
+    \node[none] (e2) at (3.5,-2.15) {not executed};
+    \node[none] (e3) at (7.0,-2.15) {not executed};
+
+    % ---------------- Resulting state ----------------
+    \node[draw, thick, fill=red!8, draw=red!60!black, rounded corners=3pt,
+          align=center, minimum width=9.9cm, inner sep=5pt] (st) at (3.5,-3.75)
+      {\textbf{Resulting state:} drone exposed, enemy radar still active.\\
+       The effect of \textit{act-as-decoy} cannot be undone.};
+    \draw[flow, red!60!black] (e1) -- (e1 |- st.north);
+
+    % progression of verification over time
+    \draw[->, black!45] (-1.45,0.65) -- (8.45,0.65)
+      node[pos=0.5, above, font=\footnotesize, text=black!60] {verification and execution progress task by task};
+  \end{tikzpicture}
+
+  \caption{Risk of a progressive voter in the SEAD scenario.}
+  \label{fig:progressive-risk}
+\end{figure}
