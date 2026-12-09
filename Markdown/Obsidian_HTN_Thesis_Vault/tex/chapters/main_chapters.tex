@@ -170,9 +170,13 @@ The second possible design is to have all planner nodes periodically send the mo
 This reduces message count which is beneficial to real systems where data bus bandwidths are typically low and only necessary information is exchanged. The monitor then operates on a primary read functionality by tracking heartbeat messages with a defined timeout duration based on frequency. For a frequency \(f\), the timeout can be calculated as multiples \(n\) of the period \(T = \frac{1}{f}\) and \(T_{\text{timeout}} = n \cdot \frac{1}{f} = n \cdot T\).
 The frequency of the heartbeat messages would be constrained in a real avionic system at maximum by the bus frequency it sends on. Depending on how critical a redundant component is, this must be determined on a case-by-case basis to allocate properly the required bandwidth and occupancy rate per time on a bus.
 
-As the complementary function, the monitor must have a response for a timer expiration. For this, the following sequence is defined: the monitor receives a heartbeat message from a worker node, which resets the timer. If the timer expires, the monitor declares the node as failed and broadcasts a signal to halt the system. This triggers the system state to transition to Failure, where the dispatcher and voter clear their current state and wait for the node to restart.  
+As the complementary function, the monitor must have a response for a timer expiration. For this, the following sequence is defined: the monitor receives a heartbeat message from a worker node, which resets the timer. If the timer expires, the monitor declares the node as failed and broadcasts a signal to halt the system. This triggers the system state to transition to Failure, where the dispatcher and voter clear their current state and wait for the node to restart. In a real avionic system, the timeout may be implemented as a watchdog timer, which is a hardware timer that resets the system if it is not periodically reset by the software \parencite{madhushankara_design_2024}. The advantage of a hardware timer is that it is independent of the software and can be used to detect and recover from software faults. The disadvantage is that it requires additional hardware, which may not be available in all systems. Figure~\ref{fig:monitor-timer} illustrates the sequence of the monitor's response to a timer expiration.
 
 \input{figures/monitor_timer}
 
+A software timer will be used in this work, which is sufficient for the purpose of the concept. The monitor is designed to be a push-style monitor, where the worker nodes send heartbeat messages to the monitor at a defined frequency. 
+
 \section{Proof of Concept}
+
+The proof of concept is implemented entirely in Python. For the worker nodes, the open-source planner GTPyhop \parencite{}
 % Explain the implementation, tools, and relevant design details.

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SEAD HTN</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#d8dce3; --text:#1d2330; --muted:#6b7280;
+          --chosen:#2563eb; --ok:#15803d; --fail:#b91c1c; --run:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:16px; }
+  header code { color:var(--muted); }
+  main { display:grid; grid-template-columns: 260px 1fr 340px; gap:14px; padding:14px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
+  .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+
+  .scenario { display:block; width:100%; text-align:left; border:1px solid var(--line); background:#fff;
+              border-radius:5px; padding:8px; margin-bottom:6px; cursor:pointer; font:inherit; }
+  .scenario.active { border-color:var(--chosen); background:#eff4ff; }
+  .scenario small { display:block; color:var(--muted); }
+
+  table { width:100%; border-collapse:collapse; font:12px ui-monospace, monospace; }
+  td { padding:3px 4px; border-bottom:1px solid #eef0f3; vertical-align:top; }
+  td:first-child { color:var(--muted); }
+  td.changed { background:#fef3c7; }
+
+  /* HTN tree */
+  ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:18px; }
+  ul.tree { padding-left:0; }
+  ul.tree li { position:relative; padding:3px 0 3px 14px; border-left:1px solid var(--line); }
+  ul.tree li:last-child { border-left-color:transparent; }
+  ul.tree li::before { content:''; position:absolute; left:0; top:0; width:12px; height:14px;
+                        border-left:1px solid var(--line); border-bottom:1px solid var(--line); }
+  ul.tree > li { border-left:none; padding-left:0; } ul.tree > li::before { display:none; }
+  .node { display:inline-block; padding:2px 8px; border-radius:4px; font:12px ui-monospace, monospace; }
+  .task { border:3px double #93a4c3; background:#eef2fb; font-weight:600; }
+  .action { border:1px solid #9aa3b2; background:#fff; }
+  .method { border:1px dashed #e0a458; background:#fff6ec; }
+  .pre { color:var(--muted); font-style:italic; margin-left:4px; }
+  .badge { font:10px system-ui; padding:1px 5px; border-radius:8px; margin-left:6px; color:#fff; }
+  .m-chosen > .method { border-style:solid; border-color:var(--chosen); }
+  .m-chosen > .method .badge { background:var(--chosen); }
+  .m-not_applicable > .method .badge, .m-failed > .method .badge { background:var(--muted); }
+  .m-unused, .m-untried, .m-not_applicable, .m-failed { opacity:.45; }
+  .a-running { border-color:var(--run); background:#fff4e0; box-shadow:0 0 0 2px #fcd9a0; }
+  .a-done    { border-color:var(--ok); background:#e8f6ec; }
+  .a-failed  { border-color:var(--fail); background:#fde8e8; }
+  .step { color:var(--muted); font-size:10px; margin-right:4px; }
+
+  ol.plan { margin:0; padding-left:22px; font:12px ui-monospace, monospace; }
+  ol.plan li { padding:2px 4px; border-radius:3px; }
+  ol.plan li.running { background:#fff4e0; } ol.plan li.done { background:#e8f6ec; }
+  ol.plan li.failed { background:#fde8e8; }
+  .noplan { color:var(--fail); font-weight:600; }
+
+  .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  button.run { font:inherit; padding:5px 12px; border:0; border-radius:4px; background:var(--chosen); color:#fff; cursor:pointer; }
+  button.run:disabled { opacity:.5; cursor:default; }
+  #status { font-weight:600; }
+  #log { font:11px ui-monospace, monospace; max-height:180px; overflow:auto; margin:8px 0 0;
+         background:#f3f4f6; padding:6px; border-radius:4px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1></header>
+<main>
+  <div class="col">
+    <section><h2>Scenarios</h2><div id="scenarios"></div></section>
+    <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
+  </div>
+  <div class="col">
+    <section><h2>HTN &amp; decomposition</h2><ul class="tree" id="tree"></ul></section>
+  </div>
+  <div class="col">
+    <section><h2>Task plan</h2><div id="plan"></div></section>
+    <section>
+      <h2>Live execution</h2>
+      <div class="controls">
+        <button class="run" id="runBtn">Execute</button>
+        <label>delay <input id="delay" type="number" value="1" min="0" step="0.25" style="width:55px">s</label>
+        <span id="status"></span>
+      </div>
+      <table id="world"></table>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let scenarios = [], current = null, source = null, lastState = null;
+
+const fmtTask = t => `${t[0]}(${t.slice(1).join(', ')})`;
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function stateTable(el, state, prev) {
+  el.innerHTML = Object.entries(state).map(([k, v]) => {
+    const changed = prev && JSON.stringify(prev[k]) !== JSON.stringify(v);
+    const val = Object.entries(v).map(([a, b]) => `${a}: ${b}`).join(', ');
+    return `<tr><td>${k}</td><td class="${changed ? 'changed' : ''}">${esc(val)}</td></tr>`;
+  }).join('');
+}
+
+function renderNode(n) {
+  if (n.type === 'action') {
+    const step = n.step !== undefined ? `<span class="step">#${n.step + 1}</span>` : '';
+    const attr = n.step !== undefined ? ` data-step="${n.step}"` : '';
+    const args = n.args.length ? `(${n.args.join(', ')})` : '';
+    return `<li><span class="node action"${attr}>${step}${esc(n.name + args)}</span></li>`;
+  }
+  const args = n.args.length ? `(${n.args.join(', ')})` : '';
+  const methods = n.methods.map(m => `
+    <li class="m-${m.status}">
+      <span class="node method">${esc(m.name)}<span class="pre">[${esc(m.pre)}]</span>
+        <span class="badge">${m.status.replace('_', ' ')}</span></span>
+      <ul>${m.children.map(renderNode).join('')}</ul>
+    </li>`).join('');
+  return `<li><span class="node task">${esc(n.name + args)}</span><ul>${methods}</ul></li>`;
+}
+
+async function select(key) {
+  if (source) { source.close(); source = null; }
+  current = scenarios.find(s => s.key === key);
+  document.querySelectorAll('.scenario').forEach(b => b.classList.toggle('active', b.dataset.key === key));
+  stateTable($('init'), current.state);
+  $('events').innerHTML = current.events.map(e =>
+    `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
+
+  const res = await (await fetch(`/api/plan?scenario=${key}`)).json();
+  $('tree').innerHTML = res.tree.map(renderNode).join('');
+  $('plan').innerHTML = res.plan
+    ? `<ol class="plan">${res.plan.map((a, i) => `<li data-step="${i}">${esc(fmtTask(a))}</li>`).join('')}</ol>`
+    : `<div class="noplan">No plan found</div>`;
+  $('runBtn').disabled = !res.plan;
+  $('status').textContent = ''; $('log').textContent = '';
+  stateTable($('world'), current.state); lastState = current.state;
+}
+
+function mark(step, cls) {
+  document.querySelectorAll(`[data-step="${step}"]`).forEach(el => {
+    el.classList.remove('running', 'a-running');
+    el.classList.add(el.tagName === 'LI' ? cls : 'a-' + cls);
+  });
+}
+
+function log(msg) { $('log').textContent += msg + '\n'; $('log').scrollTop = 1e9; }
+
+function execute() {
+  select(current.key).then(() => {
+    $('runBtn').disabled = true;
+    $('status').textContent = 'running'; $('status').style.color = 'var(--run)';
+    source = new EventSource(`/api/execute?scenario=${current.key}&delay=${$('delay').value}`);
+    const on = (ev, fn) => source.addEventListener(ev, e => fn(JSON.parse(e.data)));
+    on('start', d => { stateTable($('world'), d.state); lastState = d.state; log('start'); });
+    on('running', d => { mark(d.step, 'running'); log(`> ${fmtTask(d.action)}`); });
+    on('done', d => { mark(d.step, 'done'); stateTable($('world'), d.state, lastState); lastState = d.state; log('  ok'); });
+    on('world', d => { stateTable($('world'), d.state, lastState); lastState = d.state;
+                       log(`! world change: ${d.change[0]}[${d.change[1]}] := ${d.change[2]}`); });
+    on('failed', d => { mark(d.step, 'failed'); log(`  FAILED: preconditions of ${d.action[0]} do not hold`); });
+    on('end', d => {
+      source.close(); source = null; $('runBtn').disabled = false;
+      $('status').textContent = d.status;
+      $('status').style.color = d.status === 'success' ? 'var(--ok)' : 'var(--fail)';
+      log(`end: ${d.status}`);
+    });
+  });
+}
+
+(async () => {
+  const res = await (await fetch('/api/scenarios')).json();
+  scenarios = res.scenarios;
+  $('mission').textContent = res.mission.map(fmtTask).join(', ');
+  $('scenarios').innerHTML = scenarios.map(s =>
+    `<button class="scenario" data-key="${s.key}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join('');
+  document.querySelectorAll('.scenario').forEach(b => b.onclick = () => select(b.dataset.key));
+  $('runBtn').onclick = execute;
+  select(scenarios[0].key);
+})();
+</script>
+</body>
+</html>
