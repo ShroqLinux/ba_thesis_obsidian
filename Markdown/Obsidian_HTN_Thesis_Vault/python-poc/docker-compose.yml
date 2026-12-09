@@ -1,3 +1,15 @@
+x-worker: &worker
+  build: .
+  command: ["python", "worker.py"]
+  environment: &worker-env
+    MQTT_HOST: mosquitto
+    HEARTBEAT_INTERVAL: "1.0"
+    EXEC_STEP_DELAY: "1.0"       # simulated execution: seconds per plan step
+  depends_on:
+    mosquitto:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
   mosquitto:
     image: eclipse-mosquitto:2
@@ -11,15 +23,58 @@ services:
       timeout: 5s
       retries: 10
 
-  # SEAD HTN worker: loads the domain and publishes a heartbeat.
-  # Scale with: docker compose up --scale worker=3
-  worker:
+  # SEAD HTN workers: each loads the domain and publishes a heartbeat.
+  # Three redundant instances sharing the definition in x-worker below,
+  # each with its own fixed WORKER_ID.
+  worker-1:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-1
+
+  worker-2:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-2
+
+  worker-3:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-3
+
+  # Dispatcher: started/stopped from the web UI (dispatcher/control topic).
+  # A run waits for all workers, then publishes the ready scenarios on
+  # input_task one at a time.
+  dispatcher:
     build: .
-    command: ["python", "worker.py"]
+    command: ["python", "dispatcher.py"]
     environment:
       MQTT_HOST: mosquitto
-      HEARTBEAT_INTERVAL: "1.0"
-      # WORKER_ID defaults to the container hostname
+      EXPECTED_WORKERS: worker-1,worker-2,worker-3
+      DISPATCH_INTERVAL: "10"
+      AUTO_START: "false"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      worker-1:
+        condition: service_started
+      worker-2:
+        condition: service_started
+      worker-3:
+        condition: service_started
+    restart: unless-stopped
+
+  # Atomic voter: waits for the hash sets of all three workers, matches them
+  # task by task (2 of 3) and confirms only after the whole plan is checked.
+  voter:
+    build: .
+    command: ["python", "voter.py"]
+    environment:
+      MQTT_HOST: mosquitto
+      EXPECTED_WORKERS: worker-1,worker-2,worker-3
+      VOTE_TIMEOUT: "5"
     depends_on:
       mosquitto:
         condition: service_healthy

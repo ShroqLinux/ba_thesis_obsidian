@@ -3,18 +3,31 @@ Minimal local web UI for the SEAD HTN (sead_htn.py).
 
     python3 web/server.py          # then open http://127.0.0.1:8000
 
-Standard library only. Endpoints:
-    GET /                         the UI (index.html)
-    GET /api/scenarios            scenario list with initial states
-    GET /api/plan?scenario=KEY    plan + decomposition tree
-    GET /api/workers              worker heartbeats received over MQTT
-    GET /api/execute?scenario=KEY&delay=SECONDS
-                                  live execution as Server-Sent Events
+The HTN tree, plan and execution live-track one worker (TRACK_WORKER,
+default worker-1): its plans (plan_result) and its step-by-step simulated
+execution (sead/workers/<id>/execution) are pushed to the browser over
+/api/live, whether the input task came from the dispatcher or from a
+scenario run in the UI. Without MQTT (MQTT_HOST unset or paho missing) the
+web server plans and executes locally instead.
+
+Endpoints:
+    GET  /                        the UI (index.html)
+    GET  /api/scenarios           scenario list with initial states
+    POST /api/run                 {"scenario": KEY} -> input_task (or local plan)
+    GET  /api/view[?request_id=]  tracked worker's result for a request
+                                  (default: its latest), incl. tree
+    GET  /api/workers             workers, dispatcher status, tracked worker
+    POST /api/dispatcher          {"action": "start" | "stop"} -> dispatcher/control
+    POST /api/fault               {"worker": ID} -> inject a "hang" fault (testing)
+    GET  /api/live                Server-Sent Events: the tracked worker's
+                                  plans ("plan") and execution steps ("exec")
 """
 
 import json
 import os
+import queue
 import sys
+import threading
 import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -24,7 +37,11 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import sead_htn                      # noqa: E402  (registers the domain)
 from sead_htn import gtpyhop         # noqa: E402
-from task_hash import hash_plan      # noqa: E402
+from planner import plan_request, execute_plan                 # noqa: E402
+from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
+                      TOPIC_EXECUTION, TOPIC_VOTER_EVENTS, TOPIC_VOTER_ONLINE,
+                      TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, topic_fault,
+                      make_input_task, state_to_dict)
 
 try:
     import paho.mqtt.client as mqtt
@@ -32,154 +49,120 @@ except ImportError:                  # MQTT is optional when run locally
     mqtt = None
 
 gtpyhop.verbose = 0
-DOMAIN = gtpyhop.current_domain
-ACTIONS = DOMAIN._action_dict
-METHODS = {k: v for k, v in DOMAIN._task_method_dict.items()
-           if not k.startswith('_verify')}
-
-
-###############################################################################
-# Helpers
-
-def state_dict(state):
-    return {k: v for k, v in vars(state).items() if k != '__name__'}
-
-
-def precondition(method):
-    doc = (method.__doc__ or '').strip()
-    return doc[4:].strip() if doc.startswith('pre:') else doc
-
-
-class _Probe:
-    """Fake state where every lookup returns `value`. Used only to discover a
-    method's subtask *names* for the static HTN view, independent of whether
-    the method applies in the current state."""
-    def __init__(self, value):
-        self._v = value
-
-    def __getattr__(self, name):
-        v = self._v
-        return type('D', (), {'__getitem__': lambda self, k: v})()
-
-
-def template(task_name, seen=()):
-    """Static HTN structure below a task (names only)."""
-    if task_name in ACTIONS:
-        return {'type': 'action', 'name': task_name, 'args': [], 'status': 'unused'}
-    node = {'type': 'task', 'name': task_name, 'args': [], 'methods': []}
-    if task_name in seen:
-        return node
-    for m in METHODS.get(task_name, []):
-        subs = None
-        for probe in (_Probe(True), _Probe(False)):
-            try:
-                subs = m(probe, 'x', 'y')
-            except Exception:
-                subs = None
-            if subs:
-                break
-        node['methods'].append({
-            'name': m.__name__, 'pre': precondition(m), 'status': 'unused',
-            'children': [template(t[0], seen + (task_name,)) for t in (subs or [])],
-        })
-    return node
-
-
-###############################################################################
-# Planner that records the decomposition tree.
-# Same algorithm as GTPyhop's seek_plan for tasks/actions (depth-first,
-# methods tried in declaration order, backtracking on failure), but written
-# as generators so the chosen decomposition can be returned as a tree.
-# The resulting plan is cross-checked against gtpyhop.find_plan below.
-
-def _refine(state, task):
-    name, args = task[0], list(task[1:])
-    if name in ACTIONS:
-        ns = ACTIONS[name](state.copy(), *args)
-        if ns:
-            yield ns, [task], {'type': 'action', 'name': name, 'args': args,
-                               'status': 'planned'}
-        return
-    attempts = []
-    for m in METHODS[name]:
-        subs = m(state, *args)
-        if subs is None or subs is False:
-            attempts.append((m, 'not_applicable', None))
-            continue
-        found = False
-        for ns, plan, children in _seq(state, subs):
-            found = True
-            methods = [{'name': mm.__name__, 'pre': precondition(mm), 'status': st,
-                        'children': template(name)['methods'][i]['children']}
-                       for i, (mm, st, _) in enumerate(attempts)]
-            methods.append({'name': m.__name__, 'pre': precondition(m),
-                            'status': 'chosen', 'children': children})
-            rest = METHODS[name][len(attempts) + 1:]
-            tmpl = template(name)['methods']
-            for mm in rest:
-                idx = METHODS[name].index(mm)
-                methods.append({'name': mm.__name__, 'pre': precondition(mm),
-                                'status': 'untried', 'children': tmpl[idx]['children']})
-            yield ns, plan, {'type': 'task', 'name': name, 'args': args,
-                             'methods': methods}
-        if not found:
-            attempts.append((m, 'failed', None))
-
-
-def _seq(state, tasks):
-    if not tasks:
-        yield state, [], []
-        return
-    for s1, p1, n1 in _refine(state, tasks[0]):
-        for s2, p2, n2 in _seq(s1, tasks[1:]):
-            yield s2, p1 + p2, [n1] + n2
-
-
-def plan_with_tree(state, mission):
-    for _, plan, nodes in _seq(state, mission):
-        step = 0
-
-        def number(n):
-            nonlocal step
-            if n['type'] == 'action':
-                if n['status'] == 'planned':
-                    n['step'] = step
-                    step += 1
-            else:
-                for m in n['methods']:
-                    for c in m['children']:
-                        if m['status'] == 'chosen':
-                            number(c)
-        for n in nodes:
-            number(n)
-        return plan, nodes
-
-    # No plan: show why at the top level.
-    nodes = []
-    for task in mission:
-        t = template(task[0])
-        t['args'] = list(task[1:])
-        for m, tm in zip(METHODS.get(task[0], []), t['methods']):
-            subs = m(state, *task[1:])
-            tm['status'] = 'not_applicable' if subs in (None, False) else 'failed'
-        nodes.append(t)
-    return False, nodes
-
-
-def make_plan(key):
-    sc = sead_htn.SCENARIOS[key]
-    mission = sead_htn.mission_of(sc)
-    plan, tree = plan_with_tree(sc['state'](), mission)
-    reference = gtpyhop.find_plan(sc['state'](), mission)
-    assert plan == reference, f'tree planner {plan} != gtpyhop {reference}'
-    return plan, tree
-
-
+TRACK_WORKER = os.environ.get('TRACK_WORKER', 'worker-1')
+LOCAL_STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))  # offline mode
 ###############################################################################
 # Worker monitor: subscribes to the workers' heartbeat and status topics.
 
 WORKERS = {}                 # worker_id -> {'status', 'last', 'seen', 'monitor'}
 MQTT_STATE = {'enabled': False, 'connected': False}
+MQTT_CLIENT = None
+DISPATCHER = {'status': None}            # last retained dispatcher/status
+RESULTS = {}                 # request_id -> {worker_id: {'success', 'tasks'}}
+REQUESTS = {}                # request_id -> input_task message
+TRACKED = {}                 # request_id -> plan_result of the tracked worker
+TRACK = {'latest': None}     # request_id of the tracked worker's latest result
+EXECS = {}                   # request_id -> tracked worker's execution events
+VOTES = {}                   # request_id -> latest voter state (voter/events)
+VOTER = {'online': None}     # voter/online
+SYSTEM = {'state': 'ready', 'failed_node': None, 'log': []}   # failure handling
+
+
+def system_event(state, message, failed_node=None):
+    SYSTEM['state'] = state
+    if failed_node is not None:
+        SYSTEM['failed_node'] = failed_node
+    SYSTEM['log'] = (SYSTEM['log'] + [{'ts': time.time(), 'message': message}])[-12:]
+    broadcast('system', SYSTEM)
+SUBSCRIBERS = set()          # one queue per open /api/live stream
+LOCK = threading.Lock()
+MAX_ENTRIES = 200
+
+
+def _put(d, key, value):
+    """Insert into a bounded dict (oldest entries dropped)."""
+    with LOCK:
+        d[key] = value
+        while len(d) > MAX_ENTRIES:
+            d.pop(next(iter(d)))
+
+
+def broadcast(event, data):
+    """Push an event to every open /api/live stream."""
+    for q in list(SUBSCRIBERS):
+        q.put((event, data))
+
+
+def store_result(result):
+    _put(RESULTS, result['request_id'],
+         dict(RESULTS.get(result['request_id'], {}),
+              **{result['worker_id']: {'success': result['success'],
+                                       'tasks': len(result['plan'])}}))
+    if result['worker_id'] in (TRACK_WORKER, 'local'):
+        _put(TRACKED, result['request_id'], result)
+        TRACK['latest'] = result['request_id']
+        broadcast('plan', view(result['request_id']))
+
+
+def store_exec(ev):
+    """One execution step of the tracked worker."""
+    with LOCK:
+        events = EXECS.get(ev['request_id'], [])
+    _put(EXECS, ev['request_id'], events + [ev])
+    broadcast('exec', ev)
+
+
+def run_locally(task):
+    """Offline mode (no MQTT): plan and execute in this process."""
+    result = plan_request(task, 'local')
+    store_result(result)
+
+    def emit(event, **fields):
+        store_exec(dict(request_id=task['request_id'], worker_id='local',
+                        event=event, ts=time.time(), **fields))
+    LOCAL_EXEC['cancel'].set()
+    cancel = LOCAL_EXEC['cancel'] = threading.Event()
+    threading.Thread(target=execute_plan, daemon=True,
+                     args=(task, [tuple(a) for a in result['plan']],
+                           LOCAL_STEP_DELAY, emit, cancel)).start()
+
+
+LOCAL_EXEC = {'cancel': threading.Event()}
+
+
+def view(request_id):
+    """Everything the UI shows for one request: the input (scenario, initial
+    state) and the tracked worker's answer (plan, hashes, tree)."""
+    with LOCK:
+        result = TRACKED.get(request_id)
+        task = REQUESTS.get(request_id)
+        execution = list(EXECS.get(request_id, []))
+        vote = VOTES.get(request_id)
+    if result is None:
+        return None
+    scenario = result.get('scenario')
+    if task is None and scenario in sead_htn.SCENARIOS:
+        # input_task sent before this web server started: the scenario
+        # definition is deterministic, so rebuild the same input.
+        task = make_input_task(request_id, scenario, result.get('source'))
+    sc = sead_htn.SCENARIOS.get(scenario, {})
+    return {
+        'request_id': request_id,
+        'source': result.get('source') or (task or {}).get('source'),
+        'worker_id': result['worker_id'],
+        'scenario': scenario,
+        'title': sc.get('title', scenario),
+        'mission': (task or {}).get('mission', []),
+        'state': (task or {}).get('state', {}),
+        'events': sc.get('events', []),
+        'success': result['success'],
+        'plan': result['plan'],
+        'hashes': result['hashes'],
+        'tree': result['tree'],
+        'planning_ms': result.get('planning_ms'),
+        'execution': execution,
+        'vote': vote,
+    }
 
 
 def start_worker_monitor():
@@ -188,18 +171,68 @@ def start_worker_monitor():
         return
     port = int(os.environ.get('MQTT_PORT', '1883'))
     MQTT_STATE['enabled'] = True
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='sead-web')
+    global MQTT_CLIENT
+    client = MQTT_CLIENT = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='sead-web')
 
     def on_connect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = not reason_code.is_failure
         c.subscribe([('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
-                     ('sead/monitor/+', 1)])
+                     ('sead/monitor/+', 1), ('dispatcher/status', 1),
+                     (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
+                     (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
+                     (TOPIC_VOTER_ONLINE, 1), (TOPIC_NODE_FAILURE, 1),
+                     (TOPIC_SYSTEM_READY, 1)])
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = False
 
     def on_message(c, userdata, msg):
+        if msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY):
+            try:
+                data = json.loads(msg.payload)
+            except ValueError:
+                return
+            if msg.topic == TOPIC_NODE_FAILURE:
+                node = data.get('node', '?')
+                w = WORKERS.setdefault(node, {'status': None, 'last': None,
+                                              'seen': None, 'monitor': None})
+                w['monitor'] = 'failed'
+                system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
+                             f'restart signal sent, all components suspended', node)
+            else:
+                system_event('ready', f'system ready: {data.get("reason")}; resuming')
+            return
+        if msg.topic == TOPIC_VOTER_ONLINE:
+            VOTER['online'] = msg.payload.decode()
+            return
+        if msg.topic == TOPIC_VOTER_EVENTS:
+            try:
+                vote = json.loads(msg.payload)
+            except ValueError:
+                return
+            _put(VOTES, vote['request_id'], vote)
+            broadcast('vote', vote)
+            return
+        if msg.topic in ('dispatcher/status', TOPIC_PLAN_RESULT, TOPIC_INPUT_TASK):
+            try:
+                data = json.loads(msg.payload)
+            except ValueError:
+                return
+            if msg.topic == 'dispatcher/status':
+                DISPATCHER['status'] = data
+            elif msg.topic == TOPIC_INPUT_TASK:
+                _put(REQUESTS, data['request_id'], data)
+            else:
+                store_result(data)
+            return
         parts = msg.topic.split('/')
+        if parts[-1] == 'execution':       # sead/workers/<id>/execution
+            if parts[2] == TRACK_WORKER:
+                try:
+                    store_exec(json.loads(msg.payload))
+                except (ValueError, KeyError):
+                    pass
+            return
         if parts[1] == 'monitor':          # sead/monitor/worker_failed|recovered
             try:
                 ev = json.loads(msg.payload)
@@ -208,6 +241,8 @@ def start_worker_monitor():
             w = WORKERS.setdefault(ev['worker_id'], {'status': None, 'last': None,
                                                      'seen': None, 'monitor': None})
             w['monitor'] = 'failed' if parts[2] == 'worker_failed' else 'ok'
+            if parts[2] == 'worker_recovered':
+                system_event(SYSTEM['state'], f'{ev["worker_id"]} recovered: heartbeat resumed')
             return
         _, _, wid, kind = parts
         w = WORKERS.setdefault(wid, {'status': None, 'last': None, 'seen': None,
@@ -237,7 +272,25 @@ def workers_snapshot():
                          'seq': (w['last'] or {}).get('seq'),
                          'uptime_s': (w['last'] or {}).get('uptime_s'),
                          'age_s': round(now - w['seen'], 1) if w['seen'] else None}
-                        for wid, w in sorted(WORKERS.items())]}
+                        for wid, w in sorted(WORKERS.items())],
+            'dispatcher': dispatcher_snapshot(),
+            'voter': VOTER['online'],
+            'system': SYSTEM,
+            'tracked': {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
+                        'latest': TRACK['latest']}}
+
+
+def dispatcher_snapshot():
+    st = DISPATCHER['status']
+    if st is None:
+        return None
+    st = dict(st)
+    with LOCK:
+        st['responses'] = {d['request_id']: RESULTS.get(d['request_id'], {})
+                           for d in st.get('dispatched', [])}
+        st['votes'] = {d['request_id']: (VOTES.get(d['request_id']) or {}).get('state')
+                       for d in st.get('dispatched', [])}
+    return st
 
 
 ###############################################################################
@@ -272,64 +325,98 @@ class Handler(BaseHTTPRequestHandler):
                     'scenarios': [{'key': k, 'title': s['title'],
                                    'description': s['description'],
                                    'mission': [list(t) for t in sead_htn.mission_of(s)],
-                                   'state': state_dict(s['state']()),
+                                   'state': state_to_dict(s['state']()),
                                    'events': s['events']}
                                   for k, s in sead_htn.SCENARIOS.items()]})
-            elif url.path == '/api/plan':
-                plan, tree = make_plan(q['scenario'])
-                self._json({'plan': [list(a) for a in plan] if plan else False,
-                            'hashes': [h.to_dict() for h in hash_plan(plan)],
-                            'tree': tree})
+            elif url.path == '/api/view':
+                rid = q.get('request_id') or TRACK['latest']
+                v = view(rid) if rid else None
+                self._json(v if v else {'pending': True, 'request_id': rid})
             elif url.path == '/api/workers':
                 self._json(workers_snapshot())
-            elif url.path == '/api/execute':
-                self._execute(q['scenario'], float(q.get('delay', 1.0)))
+            elif url.path == '/api/live':
+                self._live()
             else:
                 self._json({'error': 'not found'}, 404)
         except (KeyError, ValueError) as e:
             self._json({'error': f'bad request: {e}'}, 400)
 
-    def _execute(self, key, delay):
-        """Execute the plan step by step against a simulated world and stream
-        each step as a Server-Sent Event."""
+    def do_POST(self):
+        url = urlparse(self.path)
+        try:
+            length = int(self.headers.get('Content-Length', 0))
+            body = json.loads(self.rfile.read(length) or b'{}')
+        except ValueError:
+            return self._json({'error': 'invalid JSON'}, 400)
+        if url.path == '/api/run':
+            return self._run(body.get('scenario'))
+        if url.path == '/api/fault':
+            worker = body.get('worker')
+            if worker not in WORKERS:
+                return self._json({'error': f'unknown worker {worker!r}'}, 400)
+            if MQTT_CLIENT is None or not MQTT_STATE['connected']:
+                return self._json({'error': 'MQTT broker not connected'}, 503)
+            MQTT_CLIENT.publish(topic_fault(worker), 'hang', qos=1)
+            system_event(SYSTEM['state'], f'fault injected: {worker} hangs')
+            return self._json({'ok': True, 'worker': worker, 'fault': 'hang'})
+        if url.path != '/api/dispatcher':
+            return self._json({'error': 'not found'}, 404)
+        action = body.get('action')
+        if action not in ('start', 'stop'):
+            return self._json({'error': 'action must be "start" or "stop"'}, 400)
+        if MQTT_CLIENT is None or not MQTT_STATE['connected']:
+            return self._json({'error': 'MQTT broker not connected'}, 503)
+        MQTT_CLIENT.publish('dispatcher/control', action, qos=1)
+        self._json({'ok': True, 'action': action})
+
+    def _live(self):
+        """Server-Sent Events stream of the tracked worker's activity. Starts
+        with "hello" (tracked worker + its latest request incl. execution so
+        far), then "plan" for every new plan and "exec" for every execution
+        step."""
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Cache-Control', 'no-cache')
         self.end_headers()
-
-        def send(event, data):
-            self.wfile.write(f'event: {event}\ndata: {json.dumps(data)}\n\n'.encode())
-            self.wfile.flush()
-
-        sc = sead_htn.SCENARIOS[key]
-        plan, _ = make_plan(key)
-        world = sc['state']()
+        q = queue.Queue()
+        SUBSCRIBERS.add(q)
         try:
-            send('start', {'state': state_dict(world), 'plan': plan or []})
-            if not plan:
-                send('end', {'status': 'no_plan'})
-                return
-            for i, action in enumerate(plan):
-                send('running', {'step': i, 'action': list(action)})
-                time.sleep(delay)
-                ns = ACTIONS[action[0]](world.copy(), *action[1:])
-                if not ns:
-                    send('failed', {'step': i, 'action': list(action),
-                                    'state': state_dict(world)})
-                    send('end', {'status': 'failed'})
-                    return
-                world = ns
-                send('done', {'step': i, 'action': list(action),
-                              'state': state_dict(world)})
-                for ev in sc['events']:
-                    if ev['after_step'] == i:
-                        var, k, v = ev['set']
-                        getattr(world, var)[k] = v
-                        send('world', {'step': i, 'change': [var, k, v],
-                                       'state': state_dict(world)})
-            send('end', {'status': 'success'})
+            latest = TRACK['latest']
+            self._sse('hello', {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
+                                'view': view(latest) if latest else None,
+                                'system': SYSTEM})
+            while True:
+                try:
+                    event, data = q.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b': keep-alive\n\n')
+                    self.wfile.flush()
+                    continue
+                self._sse(event, data)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        finally:
+            SUBSCRIBERS.discard(q)
+
+    def _sse(self, event, data):
+        self.wfile.write(f'event: {event}\ndata: {json.dumps(data)}\n\n'.encode())
+        self.wfile.flush()
+
+    def _run(self, key):
+        """Run a scenario: publish it as an input_task (the tracked worker's
+        answer then appears in /api/view), or plan locally without MQTT."""
+        if key not in sead_htn.SCENARIOS:
+            return self._json({'error': f'unknown scenario {key!r}'}, 400)
+        request_id = f'web-{int(time.time() * 1000)}'
+        task = make_input_task(request_id, key, 'web')
+        _put(REQUESTS, request_id, task)
+        if not MQTT_STATE['enabled']:
+            self._json({'request_id': request_id, 'worker_id': 'local'})
+            return run_locally(task)
+        if MQTT_CLIENT is None or not MQTT_STATE['connected']:
+            return self._json({'error': 'MQTT broker not connected'}, 503)
+        MQTT_CLIENT.publish(TOPIC_INPUT_TASK, json.dumps(task), qos=1)
+        self._json({'request_id': request_id, 'worker_id': TRACK_WORKER})
 
 
 def main():

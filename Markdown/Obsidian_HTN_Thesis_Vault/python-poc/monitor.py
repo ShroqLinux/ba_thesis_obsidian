@@ -3,13 +3,17 @@ Heartbeat monitor.
 
 Subscribes to the workers' heartbeats and keeps one timer per worker. Every
 heartbeat resets that worker's timer to MONITOR_TIMEOUT seconds. When a timer
-expires, the monitor publishes that the worker has failed. If heartbeats from
-a failed worker resume, the monitor publishes that it has recovered and
-starts timing it again.
+expires, the monitor
+  1. sends the affected worker a restart signal, and
+  2. broadcasts ONE node-failure message, on which voter, dispatcher and
+     workers suspend (see voter.py for how the system resumes).
+If heartbeats from a failed worker resume, the monitor publishes that it has
+recovered and starts timing it again.
 
 Topics:
     in   sead/workers/+/heartbeat      heartbeats from the workers
-    out  sead/monitor/worker_failed    JSON, QoS 1, on timer expiry
+    out  sead/workers/<id>/restart     JSON, QoS 1, to the failed worker
+    out  system/node_failure           JSON, QoS 1, broadcast on timer expiry
     out  sead/monitor/worker_recovered JSON, QoS 1, on first heartbeat after failure
 
 Environment:
@@ -26,13 +30,14 @@ import time
 
 import paho.mqtt.client as mqtt
 
+from protocol import TOPIC_NODE_FAILURE, topic_restart
+
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
 TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))
 TICK = 0.1                   # how often deadlines are checked (s)
 
 TOPIC_HEARTBEAT = 'sead/workers/+/heartbeat'
-TOPIC_FAILED = 'sead/monitor/worker_failed'
 TOPIC_RECOVERED = 'sead/monitor/worker_recovered'
 
 
@@ -74,11 +79,15 @@ class Monitor:
         for wid, beat, received in expired:
             log(f'worker {wid} FAILED: no heartbeat for {TIMEOUT}s '
                 f'(last seq {beat.get("seq")})')
-            self._publish(TOPIC_FAILED, wid, beat, 'heartbeat timeout',
+            self._publish(topic_restart(wid), wid, beat, 'heartbeat timeout: restart',
                           last_received=received)
+            self._publish(TOPIC_NODE_FAILURE, wid, beat, 'heartbeat timeout',
+                          last_received=received)
+            log(f'restart signal sent to {wid}; node failure broadcast')
 
     def _publish(self, topic, worker_id, beat, reason, last_received=None):
-        msg = {'worker_id': worker_id, 'reason': reason, 'timeout_s': TIMEOUT,
+        msg = {'worker_id': worker_id, 'node': worker_id, 'reason': reason,
+               'timeout_s': TIMEOUT,
                'last_seq': beat.get('seq'), 'ts': time.time()}
         if last_received is not None:
             msg['last_heartbeat_ts'] = last_received

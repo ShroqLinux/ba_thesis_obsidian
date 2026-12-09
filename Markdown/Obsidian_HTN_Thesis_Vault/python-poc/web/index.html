@@ -12,7 +12,7 @@
   header h1 { margin:0; font-size:16px; }
   header code { color:var(--muted); }
   main { display:grid; grid-template-columns: 260px 1fr; gap:14px; padding:14px; }
-  .row { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .row { display:grid; grid-template-columns: 1fr 1.1fr 1fr; gap:14px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; }
   h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
   .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
@@ -69,6 +69,54 @@
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
   .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); } .dot.offline, .dot.failed { background:var(--fail); }
   #workers small { color:var(--muted); }
+  .disp-head { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  .disp-head button { font:inherit; font-size:12px; padding:3px 10px; border:0; border-radius:4px;
+                      color:#fff; cursor:pointer; }
+  .disp-head button:disabled { opacity:.4; cursor:default; }
+  #dispStart { background:var(--ok); } #dispStop { background:var(--fail); }
+  #dispState { font-weight:600; font-size:12px; margin-left:auto; }
+  #dispMsg { color:var(--muted); font-size:11px; margin-bottom:6px; }
+  ol.disp { margin:0; padding:0; list-style:none; font-size:12px; }
+  ol.disp li { display:flex; justify-content:space-between; padding:3px 6px; border-radius:3px;
+               cursor:pointer; color:var(--muted); }
+  ol.disp li:hover { background:#f3f4f6; }
+  ol.disp li.sent { color:var(--text); } ol.disp li.current { background:#eff4ff; color:var(--text); }
+  ol.disp li small { font:11px ui-monospace, monospace; white-space:nowrap; margin-left:6px; }
+  h2 .track { text-transform:none; letter-spacing:0; color:#fff; background:var(--chosen);
+              padding:1px 6px; border-radius:8px; font-weight:600; margin-left:6px; }
+  h2 .info { text-transform:none; letter-spacing:0; font-weight:normal; font-family:ui-monospace, monospace;
+             margin-left:6px; }
+  .placeholder { color:var(--muted); text-align:center; padding:40px 0; margin:0; }
+  /* voter */
+  #voterState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
+                color:#fff; background:var(--muted); }
+  #voterState.waiting, #voterState.receiving { background:var(--run); }
+  #voterState.confirmed { background:var(--ok); }
+  #voterState.rejected, #voterState.incomplete, #voterState.offline { background:var(--fail); }
+  #voterOnline { color:var(--muted); font-size:11px; margin-left:6px; }
+  #voterReason { font-size:12px; margin:6px 0; }
+  .chips { display:flex; gap:6px; margin:6px 0; }
+  .chip { font:11px ui-monospace, monospace; padding:2px 6px; border-radius:4px; border:1px solid var(--line);
+          color:var(--muted); }
+  .chip.got { border-color:var(--ok); color:var(--ok); background:#e8f6ec; }
+  table.votes { margin-top:6px; }
+  table.votes th { font:10px system-ui; color:var(--muted); text-align:left; padding:2px 4px; }
+  table.votes td.agree { color:var(--ok); } table.votes td.dissent { color:var(--fail); background:#fde8e8; }
+  table.votes td.end { color:var(--muted); }
+  #voterLog { font:11px ui-monospace, monospace; margin-top:6px; background:#f3f4f6; padding:6px;
+              border-radius:4px; white-space:pre-wrap; max-height:120px; overflow:auto; }
+  /* system / failure handling */
+  #sysState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
+              color:#fff; background:var(--ok); }
+  #sysState.suspended { background:var(--fail); }
+  #sysLog { font:11px ui-monospace, monospace; margin-top:6px; max-height:140px; overflow:auto;
+            white-space:pre-wrap; color:var(--muted); }
+  #sysLog .latest { color:var(--text); }
+  section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
+  button.fail { font:10px system-ui; padding:1px 6px; border:1px solid var(--fail); color:var(--fail);
+                background:#fff; border-radius:4px; cursor:pointer; margin-left:6px; }
+  button.fail:disabled { opacity:.35; cursor:default; }
+  #voterState.discarded { background:var(--fail); }
   .noplan { color:var(--fail); font-weight:600; }
 
   .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
@@ -83,19 +131,38 @@
 <header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1></header>
 <main>
   <div class="col">
+    <section id="sysSection"><h2>System</h2>
+      <span id="sysState">-</span>
+      <div id="sysLog"></div>
+    </section>
     <section><h2>Workers (MQTT)</h2><table id="workers"></table></section>
+    <section><h2>Dispatcher</h2>
+      <div class="disp-head">
+        <button id="dispStart">Start</button><button id="dispStop">Stop</button>
+        <span id="dispState">-</span>
+      </div>
+      <div id="dispMsg"></div>
+      <ol class="disp" id="dispList"></ol>
+    </section>
     <section><h2>Scenarios</h2><div id="scenarios"></div></section>
     <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
   </div>
   <div class="col">
-    <section><h2>HTN &amp; decomposition</h2><div class="tree" id="tree"></div></section>
+    <section><h2>HTN &amp; decomposition <span class="track" id="trackLabel"></span>
+      <span class="info" id="treeInfo"></span></h2><div class="tree" id="tree"></div></section>
     <div class="row">
     <section><h2>Task plan</h2><div id="plan"></div></section>
     <section>
+      <h2>Voter</h2>
+      <div><span id="voterState">-</span><span id="voterOnline"></span></div>
+      <div id="voterReason"></div>
+      <div class="chips" id="voterChips"></div>
+      <div id="voterTable"></div>
+      <div id="voterLog"></div>
+    </section>
+    <section>
       <h2>Live execution</h2>
       <div class="controls">
-        <button class="run" id="runBtn">Execute</button>
-        <label>delay <input id="delay" type="number" value="1" min="0" step="0.25" style="width:55px">s</label>
         <span id="status"></span>
       </div>
       <table id="world"></table>
@@ -137,59 +204,213 @@ function renderNode(n) {
   return `<li><span class="node task">${esc(n.name)}${args}</span><ul>${methods}</ul></li>`;
 }
 
-async function select(key) {
-  if (source) { source.close(); source = null; }
-  current = scenarios.find(s => s.key === key);
-  document.querySelectorAll('.scenario').forEach(b => b.classList.toggle('active', b.dataset.key === key));
-  $('mission').textContent = current.mission.map(fmtTask).join(', ');
-  stateTable($('init'), current.state);
-  $('events').innerHTML = current.events.map(e =>
-    `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
+// The tree, plan and execution live-track one worker (worker-1 by default):
+// /api/live pushes its plans ("plan") and execution steps ("exec"), whether
+// the input task came from the dispatcher or from a scenario run here.
+let view = null;            // request currently shown
+let tracked = 'worker-1';   // tracked worker id
+let pendingRun = null;      // request id of a run from this page, awaiting a plan
 
-  const res = await (await fetch(`/api/plan?scenario=${key}`)).json();
-  $('tree').innerHTML = `<ul>${res.tree.map(renderNode).join('')}</ul>`;
-  $('plan').innerHTML = res.plan
-    ? `<ol class="plan">${res.hashes.map((h, i) => `<li data-step="${i}"><b>${h.task_id}</b> ${esc(fmtTask(res.plan[i]))}
+function highlightScenario(key) {
+  document.querySelectorAll('.scenario').forEach(b => b.classList.toggle('active', b.dataset.key === key));
+}
+
+function placeholder(msg) {
+  $('tree').innerHTML = `<p class="placeholder">${esc(msg)}</p>`;
+}
+
+function setStatus(text, color) {
+  $('status').textContent = text; $('status').style.color = color;
+}
+
+function render(v) {
+  view = v;
+  highlightScenario(v.scenario);
+  const src = v.source === 'dispatcher' ? 'dispatcher' : v.source === 'web' ? 'run from UI' : (v.source || '?');
+  $('treeInfo').textContent = `${src} · ${v.request_id}` +
+                              (v.planning_ms != null ? ` · planned in ${v.planning_ms} ms` : '');
+  $('mission').textContent = v.mission.map(fmtTask).join(', ');
+  stateTable($('init'), v.state);
+  $('events').innerHTML = v.events.map(e =>
+    `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
+  $('tree').innerHTML = `<ul>${v.tree.map(renderNode).join('')}</ul>`;
+  $('plan').innerHTML = v.success
+    ? `<ol class="plan">${v.hashes.map((h, i) => `<li data-step="${i}"><b>${h.task_id}</b> ${esc(fmtTask(v.plan[i]))}
          <span class="hash" title="${h.hash}">${h.hash.slice(0, 16)}</span></li>`).join('')}</ol>`
     : `<div class="noplan">No plan found</div>`;
-  $('runBtn').disabled = !res.plan;
-  $('status').textContent = ''; $('log').textContent = '';
-  stateTable($('world'), current.state); lastState = current.state;
+  $('log').textContent = '';
+  setStatus('waiting', 'var(--muted)');
+  stateTable($('world'), v.state); lastState = v.state;
+  (v.execution || []).forEach(applyExec);      // replay steps that already happened
+  renderVote(v.vote, v.request_id);
+}
+
+// one execution step of the tracked worker
+function applyExec(e) {
+  if (!view || e.request_id !== view.request_id) return;
+  const show = st => { stateTable($('world'), st, lastState); lastState = st; };
+  switch (e.event) {
+    case 'start':   show(e.state); log(`start: ${e.worker_id} executes ${e.request_id}`);
+                    setStatus('executing', 'var(--run)'); break;
+    case 'running': mark(e.step, 'running'); log(`> ${fmtTask(e.action)}`); break;
+    case 'done':    mark(e.step, 'done'); show(e.state); log('  ok'); break;
+    case 'world':   show(e.state); log(`! world change: ${e.change[0]}[${e.change[1]}] := ${e.change[2]}`); break;
+    case 'failed':  mark(e.step, 'failed'); log(`  FAILED: preconditions of ${e.action[0]} do not hold`); break;
+    case 'end':
+      if (e.status === 'aborted') { mark(e.step, 'aborted'); log(`  aborted: ${e.reason || 'cancelled'}`); }
+      log(`end: ${e.status}`);
+      setStatus(e.status, e.status === 'success' ? 'var(--ok)' : e.status === 'aborted' ? 'var(--muted)' : 'var(--fail)');
+      break;
+  }
+}
+
+// voter state for the shown request: waiting -> receiving -> confirmed | rejected | incomplete | no_plan
+const VOTE_LABEL = {discarded: 'hash sets discarded (node failure)',
+                    waiting: 'waiting for hash sets', receiving: 'receiving hash sets',
+                    confirmed: 'plan confirmed', rejected: 'plan rejected',
+                    incomplete: 'incomplete (timeout)', no_plan: 'agreed: no plan'};
+
+function renderVote(vote, requestId) {
+  if (!vote) {
+    $('voterState').className = ''; $('voterState').textContent = 'no voter data';
+    $('voterReason').textContent = ''; $('voterChips').innerHTML = '';
+    $('voterTable').innerHTML = ''; $('voterLog').textContent = '';
+    return;
+  }
+  if (!view || vote.request_id !== (requestId || view.request_id)) return;
+  const n = vote.expected.length;
+  $('voterState').className = vote.state;
+  $('voterState').textContent = VOTE_LABEL[vote.state] +
+    (vote.state === 'receiving' ? ` ${vote.received.length}/${n}` : '');
+  $('voterReason').textContent = vote.reason || '';
+  $('voterChips').innerHTML = vote.expected.map(w =>
+    `<span class="chip ${vote.received.includes(w) ? 'got' : ''}">${vote.received.includes(w) ? '✓' : '…'} ${esc(w)}</span>`).join('');
+  $('voterTable').innerHTML = vote.tasks && vote.tasks.length ? `<table class="votes">
+    <tr><th>task</th>${vote.expected.map(w => `<th>${esc(w)}</th>`).join('')}<th></th></tr>
+    ${vote.tasks.map(t => `<tr><td>${t.end ? '(end)' : t.task_id}</td>${vote.expected.map(w => {
+        const h = t.votes[w];
+        const cls = t.agree.includes(w) ? (t.end ? 'end' : 'agree') : 'dissent';
+        return `<td class="${cls}" title="${h || 'no task'}">${h ? h.slice(0, 8) : '—'}</td>`;
+      }).join('')}<td>${t.ok ? '✓' : '✗'}</td></tr>`).join('')}</table>` : '';
+  const t0 = vote.history.length ? vote.history[0].ts : 0;
+  $('voterLog').textContent = vote.history.map(h =>
+    `+${((h.ts - t0) * 1000).toFixed(1).padStart(7)} ms  ${h.event}: ${h.message}`).join('\n');
+}
+
+async function showRequest(requestId) {
+  const v = await (await fetch(`/api/view?request_id=${encodeURIComponent(requestId)}`)).json();
+  if (!v.pending) render(v);
+}
+
+// (a) run a scenario: publish it as an input task; the tracked worker's plan
+// and execution then arrive over the live stream like any other
+async function select(key) {
+  highlightScenario(key);
+  const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                     body: JSON.stringify({scenario: key})});
+  const d = await r.json();
+  if (!r.ok) { placeholder(d.error); return; }
+  if (view && view.request_id === d.request_id) return;   // already arrived
+  pendingRun = d.request_id;
+  $('treeInfo').textContent = `run from UI · ${d.request_id}`;
+  placeholder(`waiting for ${d.worker_id} to plan…`);
+  setTimeout(() => {
+    if (pendingRun === d.request_id) {
+      pendingRun = null;
+      placeholder(`no answer from ${d.worker_id} within 5 s (is it running?)`);
+    }
+  }, 5000);
+}
+
+// (a) and (b): follow the tracked worker live
+function connectLive() {
+  const live = new EventSource('/api/live');
+  const on = (ev, fn) => live.addEventListener(ev, e => fn(JSON.parse(e.data)));
+  on('hello', d => {
+    tracked = d.worker_id;
+    $('trackLabel').textContent = `tracking ${tracked}`;
+    renderSystem(d.system);
+    if (d.view) render(d.view);
+    else if (!view) placeholder(`Select a scenario to run it on ${tracked}, or start the dispatcher.`);
+  });
+  on('plan', v => { if (pendingRun === v.request_id) pendingRun = null; render(v); });
+  on('exec', applyExec);
+  on('system', renderSystem);
+  on('vote', vote => { if (view && vote.request_id === view.request_id) renderVote(vote); });
 }
 
 function mark(step, cls) {
   document.querySelectorAll(`[data-step="${step}"]`).forEach(el => {
     el.classList.remove('running', 'a-running');
+    if (cls === 'aborted') return;
     el.classList.add(el.tagName === 'LI' ? cls : 'a-' + cls);
   });
 }
 
 function log(msg) { $('log').textContent += msg + '\n'; $('log').scrollTop = 1e9; }
 
-function execute() {
-  select(current.key).then(() => {
-    $('runBtn').disabled = true;
-    $('status').textContent = 'running'; $('status').style.color = 'var(--run)';
-    source = new EventSource(`/api/execute?scenario=${current.key}&delay=${$('delay').value}`);
-    const on = (ev, fn) => source.addEventListener(ev, e => fn(JSON.parse(e.data)));
-    on('start', d => { stateTable($('world'), d.state); lastState = d.state; log('start'); });
-    on('running', d => { mark(d.step, 'running'); log(`> ${fmtTask(d.action)}`); });
-    on('done', d => { mark(d.step, 'done'); stateTable($('world'), d.state, lastState); lastState = d.state; log('  ok'); });
-    on('world', d => { stateTable($('world'), d.state, lastState); lastState = d.state;
-                       log(`! world change: ${d.change[0]}[${d.change[1]}] := ${d.change[2]}`); });
-    on('failed', d => { mark(d.step, 'failed'); log(`  FAILED: preconditions of ${d.action[0]} do not hold`); });
-    on('end', d => {
-      source.close(); source = null; $('runBtn').disabled = false;
-      $('status').textContent = d.status;
-      $('status').style.color = d.status === 'success' ? 'var(--ok)' : 'var(--fail)';
-      log(`end: ${d.status}`);
-    });
-  });
+const DISP_COLORS = {running:'var(--chosen)', waiting:'var(--run)', finished:'var(--ok)',
+                     stopped:'var(--fail)', offline:'var(--fail)', idle:'var(--muted)',
+                     suspended:'var(--fail)'};
+
+function renderSystem(sys) {
+  if (!sys) return;
+  const susp = sys.state === 'suspended';
+  $('sysState').className = sys.state;
+  $('sysState').textContent = susp ? `SUSPENDED · node failure: ${sys.failed_node}` : 'ready';
+  $('sysSection').classList.toggle('suspended', susp);
+  const n = sys.log.length;
+  $('sysLog').innerHTML = sys.log.map((e, i) =>
+    `<div class="${i === n - 1 ? 'latest' : ''}">${new Date(e.ts * 1000).toLocaleTimeString()}  ${esc(e.message)}</div>`).join('');
+  $('sysLog').scrollTop = 1e9;
+}
+
+async function injectFault(worker) {
+  const r = await fetch('/api/fault', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                       body: JSON.stringify({worker})});
+  if (!r.ok) alert((await r.json()).error);
+}
+
+function renderDispatcher(d) {
+  const st = d.mqtt.connected ? d.dispatcher : null;
+  const state = st ? st.state : (d.mqtt.enabled ? 'unknown' : 'MQTT not configured');
+  const active = state === 'running' || state === 'waiting';
+  const usable = !!st && state !== 'offline';
+  $('dispState').textContent = state;
+  $('dispState').style.color = DISP_COLORS[state] || 'var(--muted)';
+  $('dispStart').disabled = !usable || active;
+  $('dispStop').disabled = !usable || !active;
+  $('dispMsg').textContent = st ? (st.message || '') : '';
+  if (!st || !st.order) { $('dispList').innerHTML = ''; return; }
+  const sent = Object.fromEntries((st.dispatched || []).map(x => [x.index, x]));
+  const last = (st.dispatched || []).length - 1;
+  const n = (st.expected_workers || []).length;
+  $('dispList').innerHTML = st.order.map((o, i) => {
+    const x = sent[i];
+    const resp = x ? Object.keys(st.responses[x.request_id] || {}).length : null;
+    const verdict = x ? (st.votes || {})[x.request_id] : null;
+    const cls = x ? (i === last && state === 'running' ? 'sent current' : 'sent') : '';
+    return `<li class="${cls}" data-key="${o.key}" data-request="${x ? x.request_id : ''}"><span>${i + 1}. ${esc(o.title)}</span>
+      <small>${x ? `${resp}/${n}` + (verdict ? ` · ${verdict}` : '') : ''}</small></li>`;
+  }).join('');
+  document.querySelectorAll('#dispList li').forEach(li => li.onclick = () =>
+    li.dataset.request ? showRequest(li.dataset.request) : null);
+}
+
+async function dispatcherAction(action) {
+  $('dispStart').disabled = $('dispStop').disabled = true;
+  const r = await fetch('/api/dispatcher', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                            body: JSON.stringify({action})});
+  if (!r.ok) $('dispMsg').textContent = (await r.json()).error;
+  pollWorkers();
 }
 
 async function pollWorkers() {
   try {
     const d = await (await fetch('/api/workers')).json();
+    renderDispatcher(d);
+    renderSystem(d.system);
+    $('voterOnline').textContent = d.mqtt.enabled ? `voter ${d.voter || 'not seen'}` : 'voter needs MQTT';
     if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
     if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
     if (!d.workers.length) { $('workers').innerHTML = '<tr><td>no workers yet</td></tr>'; return; }
@@ -198,20 +419,24 @@ async function pollWorkers() {
                   : w.status === 'offline' ? 'offline'
                   : (w.age_s !== null && w.age_s > 3 ? 'stale' : 'alive');
       return `<tr><td><span class="dot ${state}"></span>${esc(w.id)}</td>
-        <td>${state}<br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
+        <td>${state}<button class="fail" data-worker="${esc(w.id)}" title="simulate a hang: the worker stops sending heartbeats"
+             ${state === 'alive' ? '' : 'disabled'}>fail</button>
+        <br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
     }).join('');
+    document.querySelectorAll('button.fail').forEach(b => b.onclick = () => injectFault(b.dataset.worker));
   } catch (e) { $('workers').innerHTML = '<tr><td>web server unreachable</td></tr>'; }
 }
 
 (async () => {
-  pollWorkers(); setInterval(pollWorkers, 1000);
   const res = await (await fetch('/api/scenarios')).json();
   scenarios = res.scenarios;
   $('scenarios').innerHTML = scenarios.map(s =>
     `<button class="scenario" data-key="${s.key}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join('');
   document.querySelectorAll('.scenario').forEach(b => b.onclick = () => select(b.dataset.key));
-  $('runBtn').onclick = execute;
-  select(scenarios[0].key);
+  $('dispStart').onclick = () => dispatcherAction('start');
+  $('dispStop').onclick = () => dispatcherAction('stop');
+  connectLive();
+  pollWorkers(); setInterval(pollWorkers, 1000);
 })();
 </script>
 </body>
