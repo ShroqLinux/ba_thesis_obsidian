@@ -1,0 +1,52 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:1883:1883"
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-h", "localhost", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  # SEAD HTN worker: loads the domain and publishes a heartbeat.
+  # Scale with: docker compose up --scale worker=3
+  worker:
+    build: .
+    command: ["python", "worker.py"]
+    environment:
+      MQTT_HOST: mosquitto
+      HEARTBEAT_INTERVAL: "1.0"
+      # WORKER_ID defaults to the container hostname
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Heartbeat monitor: reports a worker as failed after MONITOR_TIMEOUT s
+  # without a heartbeat.
+  monitor:
+    build: .
+    command: ["python", "monitor.py"]
+    environment:
+      MQTT_HOST: mosquitto
+      MONITOR_TIMEOUT: "5.0"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: .
+    command: ["python", "web/server.py"]
+    environment:
+      HOST: 0.0.0.0
+      MQTT_HOST: mosquitto
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    restart: unless-stopped

@@ -66,6 +66,9 @@
   ol.plan li.running { background:#fff4e0; } ol.plan li.done { background:#e8f6ec; }
   ol.plan li.failed { background:#fde8e8; }
   .hash { display:block; color:var(--muted); font-size:10px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
+  .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); } .dot.offline, .dot.failed { background:var(--fail); }
+  #workers small { color:var(--muted); }
   .noplan { color:var(--fail); font-weight:600; }
 
   .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
@@ -80,6 +83,7 @@
 <header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1></header>
 <main>
   <div class="col">
+    <section><h2>Workers (MQTT)</h2><table id="workers"></table></section>
     <section><h2>Scenarios</h2><div id="scenarios"></div></section>
     <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
   </div>
@@ -183,7 +187,24 @@ function execute() {
   });
 }
 
+async function pollWorkers() {
+  try {
+    const d = await (await fetch('/api/workers')).json();
+    if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
+    if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
+    if (!d.workers.length) { $('workers').innerHTML = '<tr><td>no workers yet</td></tr>'; return; }
+    $('workers').innerHTML = d.workers.map(w => {
+      const state = w.monitor === 'failed' ? 'failed'
+                  : w.status === 'offline' ? 'offline'
+                  : (w.age_s !== null && w.age_s > 3 ? 'stale' : 'alive');
+      return `<tr><td><span class="dot ${state}"></span>${esc(w.id)}</td>
+        <td>${state}<br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
+    }).join('');
+  } catch (e) { $('workers').innerHTML = '<tr><td>web server unreachable</td></tr>'; }
+}
+
 (async () => {
+  pollWorkers(); setInterval(pollWorkers, 1000);
   const res = await (await fetch('/api/scenarios')).json();
   scenarios = res.scenarios;
   $('scenarios').innerHTML = scenarios.map(s =>

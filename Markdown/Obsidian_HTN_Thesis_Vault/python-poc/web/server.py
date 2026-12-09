@@ -7,6 +7,7 @@ Standard library only. Endpoints:
     GET /                         the UI (index.html)
     GET /api/scenarios            scenario list with initial states
     GET /api/plan?scenario=KEY    plan + decomposition tree
+    GET /api/workers              worker heartbeats received over MQTT
     GET /api/execute?scenario=KEY&delay=SECONDS
                                   live execution as Server-Sent Events
 """
@@ -24,6 +25,11 @@ sys.path.insert(0, os.path.dirname(HERE))
 import sead_htn                      # noqa: E402  (registers the domain)
 from sead_htn import gtpyhop         # noqa: E402
 from task_hash import hash_plan      # noqa: E402
+
+try:
+    import paho.mqtt.client as mqtt
+except ImportError:                  # MQTT is optional when run locally
+    mqtt = None
 
 gtpyhop.verbose = 0
 DOMAIN = gtpyhop.current_domain
@@ -170,6 +176,71 @@ def make_plan(key):
 
 
 ###############################################################################
+# Worker monitor: subscribes to the workers' heartbeat and status topics.
+
+WORKERS = {}                 # worker_id -> {'status', 'last', 'seen', 'monitor'}
+MQTT_STATE = {'enabled': False, 'connected': False}
+
+
+def start_worker_monitor():
+    host = os.environ.get('MQTT_HOST')
+    if not host or mqtt is None:
+        return
+    port = int(os.environ.get('MQTT_PORT', '1883'))
+    MQTT_STATE['enabled'] = True
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='sead-web')
+
+    def on_connect(c, userdata, flags, reason_code, properties):
+        MQTT_STATE['connected'] = not reason_code.is_failure
+        c.subscribe([('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
+                     ('sead/monitor/+', 1)])
+
+    def on_disconnect(c, userdata, flags, reason_code, properties):
+        MQTT_STATE['connected'] = False
+
+    def on_message(c, userdata, msg):
+        parts = msg.topic.split('/')
+        if parts[1] == 'monitor':          # sead/monitor/worker_failed|recovered
+            try:
+                ev = json.loads(msg.payload)
+            except ValueError:
+                return
+            w = WORKERS.setdefault(ev['worker_id'], {'status': None, 'last': None,
+                                                     'seen': None, 'monitor': None})
+            w['monitor'] = 'failed' if parts[2] == 'worker_failed' else 'ok'
+            return
+        _, _, wid, kind = parts
+        w = WORKERS.setdefault(wid, {'status': None, 'last': None, 'seen': None,
+                                     'monitor': None})
+        if kind == 'status':
+            w['status'] = msg.payload.decode()
+        elif kind == 'heartbeat':
+            try:
+                w['last'] = json.loads(msg.payload)
+            except ValueError:
+                return
+            w['seen'] = time.time()
+            w['status'] = 'online'
+
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = on_message
+    client.reconnect_delay_set(min_delay=1, max_delay=10)
+    client.connect_async(host, port, keepalive=10)
+    client.loop_start()
+
+
+def workers_snapshot():
+    now = time.time()
+    return {'mqtt': MQTT_STATE,
+            'workers': [{'id': wid, 'status': w['status'], 'monitor': w['monitor'],
+                         'seq': (w['last'] or {}).get('seq'),
+                         'uptime_s': (w['last'] or {}).get('uptime_s'),
+                         'age_s': round(now - w['seen'], 1) if w['seen'] else None}
+                        for wid, w in sorted(WORKERS.items())]}
+
+
+###############################################################################
 # HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -209,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({'plan': [list(a) for a in plan] if plan else False,
                             'hashes': [h.to_dict() for h in hash_plan(plan)],
                             'tree': tree})
+            elif url.path == '/api/workers':
+                self._json(workers_snapshot())
             elif url.path == '/api/execute':
                 self._execute(q['scenario'], float(q.get('delay', 1.0)))
             else:
@@ -261,8 +334,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'SEAD HTN UI on http://127.0.0.1:{port}  (Ctrl+C to stop)')
+    host = os.environ.get('HOST', '127.0.0.1')
+    start_worker_monitor()
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f'SEAD HTN UI on http://{host}:{port}  (Ctrl+C to stop)', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

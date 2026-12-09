@@ -1,0 +1,126 @@
+"""
+Heartbeat monitor.
+
+Subscribes to the workers' heartbeats and keeps one timer per worker. Every
+heartbeat resets that worker's timer to MONITOR_TIMEOUT seconds. When a timer
+expires, the monitor publishes that the worker has failed. If heartbeats from
+a failed worker resume, the monitor publishes that it has recovered and
+starts timing it again.
+
+Topics:
+    in   sead/workers/+/heartbeat      heartbeats from the workers
+    out  sead/monitor/worker_failed    JSON, QoS 1, on timer expiry
+    out  sead/monitor/worker_recovered JSON, QoS 1, on first heartbeat after failure
+
+Environment:
+    MQTT_HOST        broker host                  (default: localhost)
+    MQTT_PORT        broker port                  (default: 1883)
+    MONITOR_TIMEOUT  seconds without a heartbeat  (default: 5.0)
+"""
+
+import json
+import os
+import signal
+import threading
+import time
+
+import paho.mqtt.client as mqtt
+
+MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
+MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
+TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))
+TICK = 0.1                   # how often deadlines are checked (s)
+
+TOPIC_HEARTBEAT = 'sead/workers/+/heartbeat'
+TOPIC_FAILED = 'sead/monitor/worker_failed'
+TOPIC_RECOVERED = 'sead/monitor/worker_recovered'
+
+
+def log(msg):
+    print(f'[monitor] {msg}', flush=True)
+
+
+class Monitor:
+    def __init__(self, client):
+        self.client = client
+        self.lock = threading.Lock()
+        # worker_id -> {'deadline': monotonic time, 'failed': bool,
+        #               'last': last heartbeat payload, 'received': wall time}
+        self.workers = {}
+
+    def heartbeat(self, worker_id, beat):
+        """Called for every heartbeat: (re)start the worker's timer."""
+        with self.lock:
+            w = self.workers.get(worker_id)
+            recovered = w is not None and w['failed']
+            if w is None:
+                log(f'new worker {worker_id}, timer {TIMEOUT}s started')
+            self.workers[worker_id] = {'deadline': time.monotonic() + TIMEOUT,
+                                       'failed': False, 'last': beat,
+                                       'received': time.time()}
+        if recovered:
+            log(f'worker {worker_id} RECOVERED (seq {beat.get("seq")})')
+            self._publish(TOPIC_RECOVERED, worker_id, beat, 'heartbeat resumed')
+
+    def check(self):
+        """Called every TICK: report each worker whose timer has expired."""
+        now = time.monotonic()
+        expired = []
+        with self.lock:
+            for wid, w in self.workers.items():
+                if not w['failed'] and now >= w['deadline']:
+                    w['failed'] = True
+                    expired.append((wid, w['last'], w['received']))
+        for wid, beat, received in expired:
+            log(f'worker {wid} FAILED: no heartbeat for {TIMEOUT}s '
+                f'(last seq {beat.get("seq")})')
+            self._publish(TOPIC_FAILED, wid, beat, 'heartbeat timeout',
+                          last_received=received)
+
+    def _publish(self, topic, worker_id, beat, reason, last_received=None):
+        msg = {'worker_id': worker_id, 'reason': reason, 'timeout_s': TIMEOUT,
+               'last_seq': beat.get('seq'), 'ts': time.time()}
+        if last_received is not None:
+            msg['last_heartbeat_ts'] = last_received
+        self.client.publish(topic, json.dumps(msg), qos=1)
+
+
+def main():
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='sead-monitor')
+    client.reconnect_delay_set(min_delay=1, max_delay=10)
+    monitor = Monitor(client)
+
+    def on_connect(c, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            log(f'connect failed: {reason_code}')
+            return
+        log(f'connected to {MQTT_HOST}:{MQTT_PORT}, timeout {TIMEOUT}s')
+        c.subscribe(TOPIC_HEARTBEAT, qos=0)
+
+    def on_message(c, userdata, msg):
+        worker_id = msg.topic.split('/')[2]
+        try:
+            beat = json.loads(msg.payload)
+        except ValueError:
+            log(f'ignoring malformed heartbeat on {msg.topic}')
+            return
+        monitor.heartbeat(worker_id, beat)
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=10)
+    client.loop_start()
+
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    while not stop.wait(TICK):
+        monitor.check()
+
+    log('shutting down')
+    client.disconnect()
+    client.loop_stop()
+
+
+if __name__ == '__main__':
+    main()
