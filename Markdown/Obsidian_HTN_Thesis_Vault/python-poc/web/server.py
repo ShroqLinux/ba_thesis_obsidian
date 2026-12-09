@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import sead_htn                      # noqa: E402  (registers the domain)
 from sead_htn import gtpyhop         # noqa: E402
+from task_hash import hash_plan      # noqa: E402
 
 gtpyhop.verbose = 0
 DOMAIN = gtpyhop.current_domain
@@ -161,8 +162,9 @@ def plan_with_tree(state, mission):
 
 def make_plan(key):
     sc = sead_htn.SCENARIOS[key]
-    plan, tree = plan_with_tree(sc['state'](), sead_htn.MISSION)
-    reference = gtpyhop.find_plan(sc['state'](), sead_htn.MISSION)
+    mission = sead_htn.mission_of(sc)
+    plan, tree = plan_with_tree(sc['state'](), mission)
+    reference = gtpyhop.find_plan(sc['state'](), mission)
     assert plan == reference, f'tree planner {plan} != gtpyhop {reference}'
     return plan, tree
 
@@ -196,15 +198,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             elif url.path == '/api/scenarios':
                 self._json({
-                    'mission': [list(t) for t in sead_htn.MISSION],
                     'scenarios': [{'key': k, 'title': s['title'],
                                    'description': s['description'],
+                                   'mission': [list(t) for t in sead_htn.mission_of(s)],
                                    'state': state_dict(s['state']()),
                                    'events': s['events']}
                                   for k, s in sead_htn.SCENARIOS.items()]})
             elif url.path == '/api/plan':
                 plan, tree = make_plan(q['scenario'])
                 self._json({'plan': [list(a) for a in plan] if plan else False,
+                            'hashes': [h.to_dict() for h in hash_plan(plan)],
                             'tree': tree})
             elif url.path == '/api/execute':
                 self._execute(q['scenario'], float(q.get('delay', 1.0)))

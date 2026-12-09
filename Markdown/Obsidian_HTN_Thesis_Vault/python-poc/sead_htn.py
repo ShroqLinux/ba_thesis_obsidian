@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'GTPyhop'))
 import gtpyhop
+from task_hash import hash_plan
 
 domain_name = 'sead'
 gtpyhop.Domain(domain_name)
@@ -140,7 +141,31 @@ gtpyhop.declare_task_methods('find_radar', m1_passive_search, m2_decoy_search)
 
 MISSION = [('suppress_enemy_radar', 'uav1', 'radar1')]
 
-# Each scenario: initial state + optional world events during execution.
+def scenario_state(name, drones, radars):
+    """State with the same variables as initial_state(), but for arbitrary
+    drones {drone: ready} and radars {radar: (area, emitting)}."""
+    s = gtpyhop.State(name)
+    s.drone_ready = dict(drones)
+    s.loc = {d: 'base' for d in drones}
+    s.radar_area = {r: a for r, (a, _) in radars.items()}
+    s.radar_emitting = {r: e for r, (_, e) in radars.items()}
+    s.radar_located = {r: False for r in radars}
+    s.radar_suppressed = {r: False for r in radars}
+    s.result_checked = {r: False for r in radars}
+    return s
+
+
+def _second_radar_state():
+    s = scenario_state('s_second_radar', {'uav1': True},
+                       {'radar1': ('area_a', False), 'radar2': ('area_c', False)})
+    s.radar_located['radar1'] = True
+    s.radar_suppressed['radar1'] = True
+    s.result_checked['radar1'] = True
+    return s
+
+
+# Each scenario: initial state, optional mission (default MISSION) and
+# optional world events during execution.
 # An event {'after_step': i, 'set': (var, key, value)} changes the real world
 # after plan step i has been executed (the planner does not know about it).
 SCENARIOS = {
@@ -170,7 +195,37 @@ SCENARIOS = {
         'state': lambda: initial_state('s_shutdown', radar_emitting=True),
         'events': [{'after_step': 0, 'set': ('radar_emitting', 'radar1', False)}],
     },
+    'area_b': {
+        'title': 'Silent radar in area B',
+        'description': 'radar1 is suspected in area_b and silent; m2 with '
+                       'different parameters than "Radar silent".',
+        'state': lambda: scenario_state('s_area_b', {'uav1': True},
+                                        {'radar1': ('area_b', False)}),
+        'events': [],
+    },
+    'backup_drone': {
+        'title': 'Backup drone',
+        'description': 'uav1 is not ready, so the mission is given to the '
+                       'ready backup uav2; radar emitting, m1.',
+        'state': lambda: scenario_state('s_backup',
+                                        {'uav1': False, 'uav2': True},
+                                        {'radar1': ('area_a', True)}),
+        'mission': [('suppress_enemy_radar', 'uav2', 'radar1')],
+        'events': [],
+    },
+    'second_radar': {
+        'title': 'Second radar site',
+        'description': 'radar1 is already suppressed; target radar2 in '
+                       'area_c, which is silent, m2.',
+        'state': lambda: _second_radar_state(),
+        'mission': [('suppress_enemy_radar', 'uav1', 'radar2')],
+        'events': [],
+    },
 }
+
+
+def mission_of(sc):
+    return sc.get('mission', MISSION)
 
 
 def main():
@@ -181,7 +236,9 @@ def main():
         print('=' * 72)
         print(f"Scenario '{key}': {sc['title']} -- {sc['description']}")
         print('=' * 72)
-        gtpyhop.find_plan(sc['state'](), MISSION)
+        plan = gtpyhop.find_plan(sc['state'](), mission_of(sc))
+        for th in hash_plan(plan):
+            print(f'    {th.task_id}  {th.hash[:16]}  {th.name}{th.params}')
 
 
 if __name__ == '__main__':

@@ -11,7 +11,8 @@
   header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); }
   header h1 { margin:0; font-size:16px; }
   header code { color:var(--muted); }
-  main { display:grid; grid-template-columns: 260px 1fr 340px; gap:14px; padding:14px; }
+  main { display:grid; grid-template-columns: 260px 1fr; gap:14px; padding:14px; }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; }
   h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
   .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
@@ -27,19 +28,30 @@
   td.changed { background:#fef3c7; }
 
   /* HTN tree */
-  ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:18px; }
-  ul.tree { padding-left:0; }
-  ul.tree li { position:relative; padding:3px 0 3px 14px; border-left:1px solid var(--line); }
-  ul.tree li:last-child { border-left-color:transparent; }
-  ul.tree li::before { content:''; position:absolute; left:0; top:0; width:12px; height:14px;
-                        border-left:1px solid var(--line); border-bottom:1px solid var(--line); }
-  ul.tree > li { border-left:none; padding-left:0; } ul.tree > li::before { display:none; }
-  .node { display:inline-block; padding:2px 8px; border-radius:4px; font:12px ui-monospace, monospace; }
+  .tree { overflow-x:auto; padding-bottom:6px; }
+  .tree ul { display:flex; justify-content:center; margin:0; padding:18px 0 0; position:relative; }
+  .tree > ul { padding-top:0; width:max-content; min-width:100%; }
+  .tree li { list-style:none; text-align:center; position:relative; padding:18px 4px 0; }
+  .tree li::before, .tree li::after { content:''; position:absolute; top:0; right:50%; width:50%;
+                                       height:18px; border-top:1px solid #9aa3b2; }
+  .tree li::after { right:auto; left:50%; border-left:1px solid #9aa3b2; }
+  .tree li:only-child::before, .tree li:only-child::after { display:none; }
+  .tree li:only-child { padding-top:0; }
+  .tree li:first-child::before, .tree li:last-child::after { border:0 none; }
+  .tree li:last-child::before { border-right:1px solid #9aa3b2; border-radius:0 4px 0 0; }
+  .tree li:first-child::after { border-radius:4px 0 0 0; }
+  .tree ul ul::before { content:''; position:absolute; top:0; left:50%; height:18px;
+                        border-left:1px solid #9aa3b2; }
+  .tree > ul > li { padding-top:0; } .tree > ul > li::before, .tree > ul > li::after { display:none; }
+  .node { display:inline-block; padding:3px 8px; border-radius:4px; font:11px ui-monospace, monospace;
+          line-height:1.3; }
+  .node small { display:block; font-size:10px; color:var(--muted); font-weight:normal; }
   .task { border:3px double #93a4c3; background:#eef2fb; font-weight:600; }
   .action { border:1px solid #9aa3b2; background:#fff; }
   .method { border:1px dashed #e0a458; background:#fff6ec; }
-  .pre { color:var(--muted); font-style:italic; margin-left:4px; }
-  .badge { font:10px system-ui; padding:1px 5px; border-radius:8px; margin-left:6px; color:#fff; }
+  .pre { display:block; color:var(--muted); font-style:italic; font-size:10px; }
+  .badge { display:inline-block; font:9px system-ui; padding:0 5px; border-radius:8px; margin-top:2px;
+           color:#fff; background:#9aa3b2; }
   .m-chosen > .method { border-style:solid; border-color:var(--chosen); }
   .m-chosen > .method .badge { background:var(--chosen); }
   .m-not_applicable > .method .badge, .m-failed > .method .badge { background:var(--muted); }
@@ -47,12 +59,13 @@
   .a-running { border-color:var(--run); background:#fff4e0; box-shadow:0 0 0 2px #fcd9a0; }
   .a-done    { border-color:var(--ok); background:#e8f6ec; }
   .a-failed  { border-color:var(--fail); background:#fde8e8; }
-  .step { color:var(--muted); font-size:10px; margin-right:4px; }
+  .step { display:block; color:var(--muted); font-size:10px; }
 
-  ol.plan { margin:0; padding-left:22px; font:12px ui-monospace, monospace; }
+  ol.plan { margin:0; padding-left:0; list-style:none; font:12px ui-monospace, monospace; }
   ol.plan li { padding:2px 4px; border-radius:3px; }
   ol.plan li.running { background:#fff4e0; } ol.plan li.done { background:#e8f6ec; }
   ol.plan li.failed { background:#fde8e8; }
+  .hash { display:block; color:var(--muted); font-size:10px; }
   .noplan { color:var(--fail); font-weight:600; }
 
   .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
@@ -71,9 +84,8 @@
     <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
   </div>
   <div class="col">
-    <section><h2>HTN &amp; decomposition</h2><ul class="tree" id="tree"></ul></section>
-  </div>
-  <div class="col">
+    <section><h2>HTN &amp; decomposition</h2><div class="tree" id="tree"></div></section>
+    <div class="row">
     <section><h2>Task plan</h2><div id="plan"></div></section>
     <section>
       <h2>Live execution</h2>
@@ -85,6 +97,7 @@
       <table id="world"></table>
       <div id="log"></div>
     </section>
+    </div>
   </div>
 </main>
 
@@ -105,33 +118,35 @@ function stateTable(el, state, prev) {
 
 function renderNode(n) {
   if (n.type === 'action') {
-    const step = n.step !== undefined ? `<span class="step">#${n.step + 1}</span>` : '';
+    const step = n.step !== undefined ? `<span class="step">T${String(n.step).padStart(2, '0')}</span>` : '';
     const attr = n.step !== undefined ? ` data-step="${n.step}"` : '';
-    const args = n.args.length ? `(${n.args.join(', ')})` : '';
-    return `<li><span class="node action"${attr}>${step}${esc(n.name + args)}</span></li>`;
+    const args = n.args.length ? `<small>${esc(n.args.join(', '))}</small>` : '';
+    return `<li><span class="node action"${attr}>${step}${esc(n.name)}${args}</span></li>`;
   }
-  const args = n.args.length ? `(${n.args.join(', ')})` : '';
+  const args = n.args.length ? `<small>${esc(n.args.join(', '))}</small>` : '';
   const methods = n.methods.map(m => `
     <li class="m-${m.status}">
       <span class="node method">${esc(m.name)}<span class="pre">[${esc(m.pre)}]</span>
         <span class="badge">${m.status.replace('_', ' ')}</span></span>
-      <ul>${m.children.map(renderNode).join('')}</ul>
+      ${m.children.length ? `<ul>${m.children.map(renderNode).join('')}</ul>` : ''}
     </li>`).join('');
-  return `<li><span class="node task">${esc(n.name + args)}</span><ul>${methods}</ul></li>`;
+  return `<li><span class="node task">${esc(n.name)}${args}</span><ul>${methods}</ul></li>`;
 }
 
 async function select(key) {
   if (source) { source.close(); source = null; }
   current = scenarios.find(s => s.key === key);
   document.querySelectorAll('.scenario').forEach(b => b.classList.toggle('active', b.dataset.key === key));
+  $('mission').textContent = current.mission.map(fmtTask).join(', ');
   stateTable($('init'), current.state);
   $('events').innerHTML = current.events.map(e =>
     `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
 
   const res = await (await fetch(`/api/plan?scenario=${key}`)).json();
-  $('tree').innerHTML = res.tree.map(renderNode).join('');
+  $('tree').innerHTML = `<ul>${res.tree.map(renderNode).join('')}</ul>`;
   $('plan').innerHTML = res.plan
-    ? `<ol class="plan">${res.plan.map((a, i) => `<li data-step="${i}">${esc(fmtTask(a))}</li>`).join('')}</ol>`
+    ? `<ol class="plan">${res.hashes.map((h, i) => `<li data-step="${i}"><b>${h.task_id}</b> ${esc(fmtTask(res.plan[i]))}
+         <span class="hash" title="${h.hash}">${h.hash.slice(0, 16)}</span></li>`).join('')}</ol>`
     : `<div class="noplan">No plan found</div>`;
   $('runBtn').disabled = !res.plan;
   $('status').textContent = ''; $('log').textContent = '';
@@ -171,7 +186,6 @@ function execute() {
 (async () => {
   const res = await (await fetch('/api/scenarios')).json();
   scenarios = res.scenarios;
-  $('mission').textContent = res.mission.map(fmtTask).join(', ');
   $('scenarios').innerHTML = scenarios.map(s =>
     `<button class="scenario" data-key="${s.key}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join('');
   document.querySelectorAll('.scenario').forEach(b => b.onclick = () => select(b.dataset.key));
