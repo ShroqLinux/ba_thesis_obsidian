@@ -19,6 +19,14 @@ then waits for all workers again and, if the task in flight when the
 failure happened has no voter verdict, re-sends it (request id
 "<run_id>-<index>r<n>") before continuing the run.
 
+Rule check (end of the voting cycle, thesis fig. rule-check): after the voter
+has confirmed a plan, the workers send it to the dispatcher (worker_plan).
+The dispatcher checks it pair by pair against the rule set (rules.py); the
+first forbidden pair discards the plan. Only if every pair passes does it
+send dispatcher/confirmed, on which the workers start executing. Progress is
+published on dispatcher/rule_check, the rule set (retained) on
+dispatcher/rules. Demo mode: 0.3 s per pair.
+
 Every run gets a run_id; request ids are "<run_id>-<index>", so they stay
 unique across runs and dispatcher restarts.
 
@@ -28,7 +36,8 @@ Environment:
     EXPECTED_WORKERS    comma-separated worker ids to wait for
                                                 (default: worker-1,worker-2,worker-3)
     WAIT_TIMEOUT        max seconds to wait for the workers  (default: 60)
-    DISPATCH_INTERVAL   seconds between input tasks          (default: 10)
+    DISPATCH_INTERVAL   seconds between input tasks          (default: 10;
+                        22 in demo mode, see protocol.DEMO)
     AUTO_START          start a run on startup: true/false   (default: false)
     LOOP                repeat runs until stopped: true/false (default: false;
                         can be toggled at runtime with "loop on"/"loop off")
@@ -43,9 +52,13 @@ import time
 import paho.mqtt.client as mqtt
 
 import sead_htn
+from rules import check_plan, rule_set
 from protocol import (TOPIC_INPUT_TASK, TOPIC_HEARTBEAT, TOPIC_DISPATCHER_CONTROL,
                       TOPIC_DISPATCHER_STATUS, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY,
-                      TOPIC_VOTER_EVENTS, make_input_task)
+                      TOPIC_VOTER_EVENTS, TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo,
+                      TOPIC_WORKER_PLAN, TOPIC_RULE_CHECK, TOPIC_DISPATCHER_CONFIRMED,
+                      TOPIC_RULES,
+                      make_input_task)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -54,6 +67,11 @@ EXPECTED = [w.strip() for w in
             if w.strip()]
 WAIT_TIMEOUT = float(os.environ.get('WAIT_TIMEOUT', '60'))
 INTERVAL = float(os.environ.get('DISPATCH_INTERVAL', '10'))
+
+
+def interval():
+    """Seconds between input tasks: longer in demo mode (system/config)."""
+    return DEMO['dispatch_interval'] if demo() else INTERVAL
 AUTO_START = os.environ.get('AUTO_START', 'false').lower() in ('1', 'true', 'yes')
 LOOP = os.environ.get('LOOP', 'false').lower() in ('1', 'true', 'yes')
 ALIVE_WINDOW = 3.0           # a worker counts as alive if it beat within this (s)
@@ -88,11 +106,85 @@ class Dispatcher:
         self.interrupted = threading.Event()   # a node failure happened during a run
         self.state_before_suspend = 'idle'
         self.verdicts = {}                     # request_id -> voter state
+        self.rule_checks = {}                  # request_id -> rule-check record
+        self.rc_gen = 0                        # bumped by node failures
         self.loop = LOOP                       # repeat the run until stopped
 
     # --- node failure / system ready ------------------------------------------
 
+    # --- rule check of confirmed plans -----------------------------------------
+
+    def worker_plan(self, msg):
+        """A worker sends the voter-confirmed plan; the first submission per
+        request is checked, later ones are recorded (and compared)."""
+        rid, worker = msg['request_id'], msg['worker_id']
+        if self.suspended.is_set():
+            log(f'{rid}: plan from {worker} ignored (suspended)')
+            return
+        with self.lock:
+            rec = self.rule_checks.get(rid)
+            if rec is None:
+                rec = self.rule_checks[rid] = {
+                    'request_id': rid, 'scenario': msg.get('scenario'), 'state': 'checking',
+                    'plan': msg['plan'], 'pairs': [], 'submitted': [worker],
+                    'mismatch': [], 'failed_pair': None, 'history': []}
+                while len(self.rule_checks) > 200:
+                    self.rule_checks.pop(next(iter(self.rule_checks)))
+                start, gen = True, self.rc_gen
+            else:
+                start = False
+                if worker not in rec['submitted']:
+                    rec['submitted'].append(worker)
+                if msg['plan'] != rec['plan'] and worker not in rec['mismatch']:
+                    rec['mismatch'].append(worker)
+        if start:
+            self._rc_event(rec, 'received', f'plan from {worker} ({len(msg["plan"])} tasks): '
+                           f'checking {max(len(msg["plan"]) - 1, 0)} pairs')
+            threading.Thread(target=self._rule_check, args=(rec, gen), daemon=True).start()
+        else:
+            self._rc_event(rec, 'submitted', f'plan from {worker}' +
+                           (' (DIFFERS from the checked plan)' if worker in rec['mismatch'] else ''))
+
+    def _rule_check(self, rec, gen):
+        for res in check_plan(rec['plan']):
+            if demo():
+                time.sleep(DEMO['rule_check_delay_per_pair'])
+            with self.lock:
+                if gen != self.rc_gen or rec['state'] != 'checking':
+                    return                     # discarded by a node failure meanwhile
+                rec['pairs'].append(res)
+            self._rc_event(rec, 'checking', f'T{res["index"]:02d}->T{res["index"] + 1:02d} '
+                           f'{res["a"]} -> {res["b"]}: {"pass" if res["pass"] else "FAIL"}')
+        with self.lock:
+            if gen != self.rc_gen or rec['state'] != 'checking':
+                return
+            failed = next((p for p in rec['pairs'] if not p['pass']), None)
+            rec['state'] = 'failed' if failed else 'passed'
+            rec['failed_pair'] = failed
+        if failed:
+            self._rc_event(rec, 'failed', f'{failed["a"]} must not be followed by '
+                           f'{failed["b"]}: plan discarded, nothing executed')
+        else:
+            self.client.publish(TOPIC_DISPATCHER_CONFIRMED, json.dumps({
+                'request_id': rec['request_id'], 'plan': rec['plan'], 'ts': time.time()}), qos=1)
+            self._rc_event(rec, 'passed', f'all {len(rec["pairs"])} pairs allowed: '
+                           f'confirmation sent, execution may start')
+
+    def _rc_event(self, rec, event, message):
+        rec['history'].append({'event': event, 'message': message, 'ts': time.time()})
+        log(f'rule check {rec["request_id"]}: {event}: {message}')
+        self.client.publish(TOPIC_RULE_CHECK, json.dumps(dict(rec, event=event)), qos=1)
+
+    # --- node failure / system ready ------------------------------------------
+
     def node_failure(self, node):
+        with self.lock:
+            self.rc_gen += 1
+            open_checks = [r for r in self.rule_checks.values() if r['state'] == 'checking']
+            for r in open_checks:
+                r['state'] = 'discarded'
+        for r in open_checks:
+            self._rc_event(r, 'discarded', f'node failure: {node}; rule check aborted')
         if not self.suspended.is_set():
             self.state_before_suspend = self.status['state']
         self.suspended.set()
@@ -126,7 +218,7 @@ class Dispatcher:
             msg = dict(self.status,
                        order=[{'key': k, 'title': sead_htn.SCENARIOS[k]['title']}
                               for k in MISSION_ORDER],
-                       expected_workers=EXPECTED, interval_s=INTERVAL, loop=self.loop,
+                       expected_workers=EXPECTED, interval_s=interval(), loop=self.loop,
                        ts=time.time())
         self.client.publish(TOPIC_DISPATCHER_STATUS, json.dumps(msg), qos=1, retain=True)
 
@@ -211,10 +303,10 @@ class Dispatcher:
             state, message = self._run(stop, cycle)
             if state == 'stopped' or not self.loop:
                 return self._finish(state, message)
-            log(f'cycle {cycle} finished; loop: next cycle in {INTERVAL:g}s')
+            log(f'cycle {cycle} finished; loop: next cycle in {interval():g}s')
             self.publish_status(state='running',
-                                message=f'cycle {cycle} done; next cycle in {INTERVAL:g}s (loop)')
-            if self._pause(stop, INTERVAL) == 'stopped':
+                                message=f'cycle {cycle} done; next cycle in {interval():g}s (loop)')
+            if self._pause(stop, interval()) == 'stopped':
                 return self._finish('stopped', f'stopped after cycle {cycle}')
 
     def _run(self, stop, cycle=1):
@@ -268,9 +360,9 @@ class Dispatcher:
                                         (' (re-sent after node failure)' if k else ''))
             i += 1
             if i < n:
-                r = self._pause(stop, INTERVAL)
+                r = self._pause(stop, interval())
             else:   # last task: wait for its verdict, so a failure can still re-send it
-                r = self._pause(stop, INTERVAL, until=lambda rid=request_id:
+                r = self._pause(stop, interval(), until=lambda rid=request_id:
                                 self.verdicts.get(rid) not in (None, 'waiting', 'receiving'))
             if r == 'stopped':
                 return stopped()
@@ -295,8 +387,10 @@ def main():
             log(f'connect failed: {reason_code}')
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}')
-        c.subscribe([(TOPIC_HEARTBEAT, 0), (TOPIC_DISPATCHER_CONTROL, 1),
-                     (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1), (TOPIC_VOTER_EVENTS, 1)])
+        c.publish(TOPIC_RULES, json.dumps(rule_set()), qos=1, retain=True)
+        c.subscribe([(TOPIC_WORKER_PLAN, 1), (TOPIC_HEARTBEAT, 0), (TOPIC_DISPATCHER_CONTROL, 1),
+                     (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1), (TOPIC_VOTER_EVENTS, 1),
+                     (TOPIC_CONFIG, 1)])
         dispatcher.publish_status()
         connected_once.set()
 
@@ -305,12 +399,22 @@ def main():
             command = msg.payload.decode(errors='replace').strip().lower()
             log(f'control: {command}')
             dispatcher.control(command)
-        elif msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_VOTER_EVENTS):
+        elif msg.topic == TOPIC_WORKER_PLAN:
+            try:
+                dispatcher.worker_plan(json.loads(msg.payload))
+            except (ValueError, KeyError) as e:
+                log(f'invalid worker_plan: {e!r}')
+        elif msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_VOTER_EVENTS,
+                           TOPIC_CONFIG):
             try:
                 data = json.loads(msg.payload)
             except ValueError:
                 return
-            if msg.topic == TOPIC_NODE_FAILURE:
+            if msg.topic == TOPIC_CONFIG:
+                apply_config(data)
+                log(f'config: {CONFIG}')
+                dispatcher.publish_status()
+            elif msg.topic == TOPIC_NODE_FAILURE:
                 dispatcher.node_failure(data.get('node', '?'))
             elif msg.topic == TOPIC_SYSTEM_READY:
                 dispatcher.system_ready(data.get('reason', ''))

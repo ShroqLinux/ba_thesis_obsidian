@@ -32,10 +32,51 @@ TOPIC_HEARTBEAT = 'sead/workers/+/heartbeat'
 TOPIC_EXECUTION = 'sead/workers/+/execution'
 TOPIC_VOTER_EVENTS = 'voter/events'               # JSON per request state change
 TOPIC_VOTER_ONLINE = 'voter/online'               # "online"/"offline", retained
+TOPIC_VOTER_CONFIRMED = 'voter/confirmed'         # voter -> workers: plan confirmed,
+                                                  # execution may start (only on confirm)
+
+# Dispatcher rule check (end of the voting cycle)
+TOPIC_WORKER_PLAN = 'worker_plan'                 # worker -> dispatcher: confirmed plan,
+                                                  # sent after voter/confirmed
+TOPIC_RULE_CHECK = 'dispatcher/rule_check'        # dispatcher: rule-check state per request
+TOPIC_DISPATCHER_CONFIRMED = 'dispatcher/confirmed'   # dispatcher -> workers: rules passed,
+                                                      # execution may start (only on pass)
+TOPIC_RULES = 'dispatcher/rules'                  # the rule set, retained
 
 # Failure handling
 TOPIC_NODE_FAILURE = 'system/node_failure'  # monitor -> all: a node failed, suspend
 TOPIC_SYSTEM_READY = 'system/ready'         # voter -> all: restarted, resume
+
+
+# Runtime configuration (retained; set from the web UI, read by every component)
+TOPIC_CONFIG = 'system/config'
+CONFIG = {
+    'demo': False,             # demo mode: artificial delays to make each step visible
+}
+
+# Delays used in demo mode (seconds)
+DEMO = {
+    'publish_delay_per_worker': 0.6,   # worker-N publishes its hash set after N * this
+    'check_delay_per_task': 0.4,       # voter: per task compared
+    'voter_restart': 3.0,              # voter restart after a node failure
+    'exec_step': 2.0,                  # per executed plan step
+    'rule_check_delay_per_pair': 0.3,  # dispatcher: per task pair checked
+    'dispatch_interval': 22.0,         # between dispatcher input tasks
+}
+
+
+def apply_config(payload):
+    """Update CONFIG in place from a system/config message (bytes or dict)."""
+    import json
+    data = json.loads(payload) if isinstance(payload, (bytes, str)) else payload
+    for key in CONFIG:
+        if key in data:
+            CONFIG[key] = bool(data[key])
+    return CONFIG
+
+
+def demo():
+    return CONFIG['demo']
 
 
 def topic_restart(worker_id):

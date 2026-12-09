@@ -19,6 +19,8 @@ Endpoints:
     GET  /api/workers             workers, dispatcher status, tracked worker
     POST /api/dispatcher          {"action": "start" | "stop"} or
                                   {"action": "loop", "enabled": bool} -> dispatcher/control
+    POST /api/config              {"demo": bool} -> system/config
+                                  (retained; read by every component)
     POST /api/fault               {"worker": ID} -> inject a "hang" fault (testing);
                                   the UI's fault panel targets FAULT_WORKER (worker-2)
     GET  /api/live                Server-Sent Events: the tracked worker's
@@ -42,7 +44,8 @@ from sead_htn import gtpyhop         # noqa: E402
 from planner import plan_request, execute_plan                 # noqa: E402
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
                       TOPIC_EXECUTION, TOPIC_VOTER_EVENTS, TOPIC_VOTER_ONLINE,
-                      TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, topic_fault,
+                      TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG,
+                      DEMO, apply_config, topic_fault, TOPIC_RULE_CHECK, TOPIC_RULES,
                       make_input_task, state_to_dict)
 
 try:
@@ -69,6 +72,8 @@ TRACK = {'latest': None}     # request_id of the tracked worker's latest result
 EXECS = {}                   # request_id -> tracked worker's execution events
 VOTES = {}                   # request_id -> latest voter state (voter/events)
 VOTER = {'online': None}     # voter/online
+RULECHECKS = {}              # request_id -> latest dispatcher rule-check state
+RULESET = {'pairs': None}    # dispatcher/rules (retained)
 SYSTEM = {'state': 'ready', 'failed_node': None, 'log': []}   # failure handling
 
 
@@ -156,6 +161,7 @@ def view(request_id):
         task = REQUESTS.get(request_id)
         execution = list(EXECS.get(request_id, []))
         vote = VOTES.get(request_id)
+        rule_check = RULECHECKS.get(request_id)
     if result is None:
         return None
     scenario = result.get('scenario')
@@ -180,6 +186,7 @@ def view(request_id):
         'planning_ms': result.get('planning_ms'),
         'execution': execution,
         'vote': vote,
+        'rule_check': rule_check,
     }
 
 
@@ -199,12 +206,31 @@ def start_worker_monitor():
                      (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
                      (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
                      (TOPIC_VOTER_ONLINE, 1), (TOPIC_NODE_FAILURE, 1),
-                     (TOPIC_SYSTEM_READY, 1)])
+                     (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
+                     (TOPIC_RULES, 1)])
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = False
 
     def on_message(c, userdata, msg):
+        if msg.topic in (TOPIC_RULE_CHECK, TOPIC_RULES):
+            try:
+                data = json.loads(msg.payload)
+            except ValueError:
+                return
+            if msg.topic == TOPIC_RULES:
+                RULESET['pairs'] = data
+            else:
+                _put(RULECHECKS, data['request_id'], data)
+                broadcast('rule', data)
+            return
+        if msg.topic == TOPIC_CONFIG:
+            try:
+                apply_config(msg.payload)
+            except ValueError:
+                return
+            broadcast('config', config_snapshot())
+            return
         if msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY):
             try:
                 data = json.loads(msg.payload)
@@ -293,6 +319,10 @@ def start_worker_monitor():
     client.loop_start()
 
 
+def config_snapshot():
+    return dict(CONFIG, demo_delays=DEMO)
+
+
 def workers_snapshot():
     now = time.time()
     return {'mqtt': MQTT_STATE,
@@ -304,6 +334,8 @@ def workers_snapshot():
             'dispatcher': dispatcher_snapshot(),
             'voter': VOTER['online'],
             'system': SYSTEM,
+            'config': config_snapshot(),
+            'rule_set': RULESET['pairs'],
             'fault': dict(FAULT, monitor_timeout=MONITOR_TIMEOUT),
             'tracked': {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
                         'latest': TRACK['latest']}}
@@ -318,6 +350,8 @@ def dispatcher_snapshot():
         st['responses'] = {d['request_id']: RESULTS.get(d['request_id'], {})
                            for d in st.get('dispatched', [])}
         st['votes'] = {d['request_id']: (VOTES.get(d['request_id']) or {}).get('state')
+                       for d in st.get('dispatched', [])}
+        st['rules'] = {d['request_id']: (RULECHECKS.get(d['request_id']) or {}).get('state')
                        for d in st.get('dispatched', [])}
     return st
 
@@ -379,6 +413,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'error': 'invalid JSON'}, 400)
         if url.path == '/api/run':
             return self._run(body.get('scenario'))
+        if url.path == '/api/config':
+            changes = {k: bool(body[k]) for k in CONFIG if k in body}
+            if not changes:
+                return self._json({'error': f'expected one of {list(CONFIG)}'}, 400)
+            if MQTT_CLIENT is None or not MQTT_STATE['connected']:
+                return self._json({'error': 'MQTT broker not connected'}, 503)
+            new = dict(CONFIG, **changes)
+            MQTT_CLIENT.publish(TOPIC_CONFIG, json.dumps(new), qos=1, retain=True)
+            return self._json({'ok': True, 'config': new})
         if url.path == '/api/fault':
             worker = body.get('worker')
             if worker not in WORKERS:
@@ -417,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             latest = TRACK['latest']
             self._sse('hello', {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
                                 'view': view(latest) if latest else None,
-                                'system': SYSTEM})
+                                'system': SYSTEM, 'config': config_snapshot()})
             while True:
                 try:
                     event, data = q.get(timeout=15)

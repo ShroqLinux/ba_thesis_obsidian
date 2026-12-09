@@ -7,7 +7,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY GTPyhop/gtpyhop.py GTPyhop/
-COPY sead_htn.py task_hash.py protocol.py planner.py worker.py monitor.py dispatcher.py voter.py ./
+COPY sead_htn.py task_hash.py protocol.py planner.py rules.py worker.py monitor.py dispatcher.py voter.py ./
 COPY web/ web/
 
 CMD ["python", "worker.py"]

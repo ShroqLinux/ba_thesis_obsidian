@@ -10,6 +10,13 @@
   body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
   header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); }
   header h1 { margin:0; font-size:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .modes { display:flex; align-items:center; gap:14px; font-size:12px; }
+  .modes label { display:flex; align-items:center; gap:4px; cursor:pointer; }
+  #demoBanner { display:none; font-weight:700; font-size:11px; letter-spacing:.04em; color:#fff;
+                background:var(--run); padding:3px 8px; border-radius:10px; }
+  body.demo #demoBanner { display:inline-block; }
+  body.demo header { background:#fff8ec; }
   header code { color:var(--muted); }
   main { display:grid; grid-template-columns: 260px 1fr; gap:14px; padding:14px; }
   .row { display:grid; grid-template-columns: 1fr 1.1fr 1fr; gap:14px; }
@@ -81,7 +88,8 @@
                cursor:pointer; color:var(--muted); }
   ol.disp li:hover { background:#f3f4f6; }
   ol.disp li.sent { color:var(--text); } ol.disp li.current { background:#eff4ff; color:var(--text); }
-  ol.disp li small { font:11px ui-monospace, monospace; white-space:nowrap; margin-left:6px; }
+  ol.disp li { flex-direction:column; }
+  ol.disp li small { font:11px ui-monospace, monospace; white-space:nowrap; padding-left:14px; }
   h2 .track { text-transform:none; letter-spacing:0; color:#fff; background:var(--chosen);
               padding:1px 6px; border-radius:8px; font-weight:600; margin-left:6px; }
   h2 .info { text-transform:none; letter-spacing:0; font-weight:normal; font-family:ui-monospace, monospace;
@@ -90,7 +98,8 @@
   /* voter */
   #voterState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
                 color:#fff; background:var(--muted); }
-  #voterState.waiting, #voterState.receiving { background:var(--run); }
+  #voterState.waiting, #voterState.receiving, #voterState.checking { background:var(--run); }
+  table.votes tr.latest td { background:#fff4e0; }
   #voterState.confirmed { background:var(--ok); }
   #voterState.rejected, #voterState.incomplete, #voterState.offline { background:var(--fail); }
   #voterOnline { color:var(--muted); font-size:11px; margin-left:6px; }
@@ -123,6 +132,19 @@
   .meter div { height:100%; background:var(--run); transition:width .9s linear; }
   label.loop { font-size:12px; display:flex; align-items:center; gap:3px; cursor:pointer; }
   #voterState.discarded { background:var(--fail); }
+  /* dispatcher rule check */
+  #ruleState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
+               color:#fff; background:var(--muted); }
+  #ruleState.checking { background:var(--run); } #ruleState.passed { background:var(--ok); }
+  #ruleState.failed, #ruleState.discarded { background:var(--fail); }
+  #ruleReason { font-size:12px; margin:6px 0; }
+  table.pairs td.ok { color:var(--ok); } table.pairs td.bad { color:var(--fail); font-weight:600; }
+  table.pairs tr.pending td { color:#b8bec9; } table.pairs tr.fail td { background:#fde8e8; }
+  table.pairs tr.latest td { background:#fff4e0; }
+  #ruleLog { font:11px ui-monospace, monospace; margin-top:6px; background:#f3f4f6; padding:6px;
+             border-radius:4px; white-space:pre-wrap; max-height:100px; overflow:auto; }
+  #ruleSetBox { margin-top:6px; font-size:11px; color:var(--muted); }
+  #ruleSet { font:11px ui-monospace, monospace; margin-top:4px; }
   .noplan { color:var(--fail); font-weight:600; }
 
   .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
@@ -134,7 +156,13 @@
 </style>
 </head>
 <body>
-<header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1></header>
+<header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1>
+  <div class="modes">
+    <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
+    <label title="slow motion: staggered hash sets, task-by-task voting, slower execution and restart">
+      <input type="checkbox" id="cfgDemo"> demo mode</label>
+  </div>
+</header>
 <main>
   <div class="col">
     <section id="sysSection"><h2>System</h2>
@@ -166,6 +194,7 @@
       <span class="info" id="treeInfo"></span></h2><div class="tree" id="tree"></div></section>
     <div class="row">
     <section><h2>Task plan</h2><div id="plan"></div></section>
+    <div class="col">
     <section>
       <h2>Voter</h2>
       <div><span id="voterState">-</span><span id="voterOnline"></span></div>
@@ -174,6 +203,16 @@
       <div id="voterTable"></div>
       <div id="voterLog"></div>
     </section>
+    <section>
+      <h2>Dispatcher rule check</h2>
+      <div><span id="ruleState">-</span></div>
+      <div id="ruleReason"></div>
+      <div class="chips" id="ruleChips"></div>
+      <div id="rulePairs"></div>
+      <div id="ruleLog"></div>
+      <details id="ruleSetBox"><summary>rule set (allowed A → B)</summary><div id="ruleSet"></div></details>
+    </section>
+    </div>
     <section>
       <h2>Live execution</h2>
       <div class="controls">
@@ -257,6 +296,7 @@ function render(v) {
   stateTable($('world'), v.state); lastState = v.state;
   (v.execution || []).forEach(applyExec);      // replay steps that already happened
   renderVote(v.vote, v.request_id);
+  renderRule(v.rule_check, v.request_id);
 }
 
 // one execution step of the tracked worker
@@ -264,7 +304,14 @@ function applyExec(e) {
   if (!view || e.request_id !== view.request_id) return;
   const show = st => { stateTable($('world'), st, lastState); lastState = st; };
   switch (e.event) {
-    case 'start':   show(e.state); log(`start: ${e.worker_id} executes ${e.request_id}`);
+    case 'awaiting_vote':
+                    show(e.state); log(`planned: waiting for voter confirmation`);
+                    setStatus('waiting for voter confirmation', 'var(--run)'); break;
+    case 'awaiting_dispatcher':
+                    log('voter confirmed: plan sent to the dispatcher for the rule check');
+                    setStatus('waiting for dispatcher rule check', 'var(--run)'); break;
+    case 'start':   view.execStarted = true; show(e.state);
+                    log(`dispatcher confirmed: ${e.worker_id} executes the confirmed plan`);
                     setStatus('executing', 'var(--run)'); break;
     case 'running': mark(e.step, 'running'); log(`> ${fmtTask(e.action)}`); break;
     case 'done':    mark(e.step, 'done'); show(e.state); log('  ok'); break;
@@ -279,7 +326,7 @@ function applyExec(e) {
 }
 
 // voter state for the shown request: waiting -> receiving -> confirmed | rejected | incomplete | no_plan
-const VOTE_LABEL = {discarded: 'hash sets discarded (node failure)',
+const VOTE_LABEL = {checking: 'checking task by task', discarded: 'hash sets discarded (node failure)',
                     waiting: 'waiting for hash sets', receiving: 'receiving hash sets',
                     confirmed: 'plan confirmed', rejected: 'plan rejected',
                     incomplete: 'incomplete (timeout)', no_plan: 'agreed: no plan'};
@@ -292,6 +339,15 @@ function renderVote(vote, requestId) {
     return;
   }
   if (!view || vote.request_id !== (requestId || view.request_id)) return;
+  // the voter confirms back to the workers only on "confirmed"; any other
+  // final verdict means the plan is never executed
+  if (['rejected', 'incomplete', 'discarded', 'no_plan'].includes(vote.state)
+      && !view.execStarted && !view.notExecuted) {
+    view.notExecuted = true;
+    const why = vote.state === 'no_plan' ? 'nothing to execute (no plan)' : `not executed (voter: ${vote.state})`;
+    log(`${why}${vote.reason ? `: ${vote.reason}` : ''}`);
+    setStatus(why, vote.state === 'no_plan' ? 'var(--muted)' : 'var(--fail)');
+  }
   const n = vote.expected.length;
   $('voterState').className = vote.state;
   $('voterState').textContent = VOTE_LABEL[vote.state] +
@@ -301,7 +357,7 @@ function renderVote(vote, requestId) {
     `<span class="chip ${vote.received.includes(w) ? 'got' : ''}">${vote.received.includes(w) ? '✓' : '…'} ${esc(w)}</span>`).join('');
   $('voterTable').innerHTML = vote.tasks && vote.tasks.length ? `<table class="votes">
     <tr><th>task</th>${vote.expected.map(w => `<th>${esc(w)}</th>`).join('')}<th></th></tr>
-    ${vote.tasks.map(t => `<tr><td>${t.end ? '(end)' : t.task_id}</td>${vote.expected.map(w => {
+    ${vote.tasks.map((t, i) => `<tr class="${vote.state === 'checking' && i === vote.tasks.length - 1 ? 'latest' : ''}"><td>${t.end ? '(end)' : t.task_id}</td>${vote.expected.map(w => {
         const h = t.votes[w];
         const cls = t.agree.includes(w) ? (t.end ? 'end' : 'agree') : 'dissent';
         return `<td class="${cls}" title="${h || 'no task'}">${h ? h.slice(0, 8) : '—'}</td>`;
@@ -309,6 +365,63 @@ function renderVote(vote, requestId) {
   const t0 = vote.history.length ? vote.history[0].ts : 0;
   $('voterLog').textContent = vote.history.map(h =>
     `+${((h.ts - t0) * 1000).toFixed(1).padStart(7)} ms  ${h.event}: ${h.message}`).join('\n');
+}
+
+// dispatcher rule check for the shown request
+const RULE_LABEL = {checking: 'checking task pairs', passed: 'rules passed: execution confirmed',
+                    failed: 'rule violated: plan discarded', discarded: 'aborted (node failure)'};
+let ruleSet = null;
+
+function renderRuleSet(pairs) {
+  if (!pairs || JSON.stringify(pairs) === JSON.stringify(ruleSet)) return;
+  ruleSet = pairs;
+  $('ruleSet').innerHTML = pairs.map(p => `${esc(p.a)} → ${esc(p.b)}`).join('<br>') +
+    '<br><i>any other pair fails</i>';
+}
+
+function renderRule(rc, requestId) {
+  if (!view || (rc && rc.request_id !== (requestId || view.request_id))) return;
+  if (!rc) {
+    const v = view.vote ? view.vote.state : null;
+    $('ruleState').className = ''; $('ruleReason').textContent = '';
+    $('ruleState').textContent = 'waiting for a voter-confirmed plan';
+    $('ruleChips').innerHTML = ''; $('ruleLog').textContent = '';
+    // show the pairs that will be checked, greyed out
+    const plan = view.plan || [];
+    $('rulePairs').innerHTML = plan.length > 1 ? `<table class="pairs">${plan.slice(1).map((b, i) =>
+      `<tr class="pending"><td>T${String(i).padStart(2, '0')}→T${String(i + 1).padStart(2, '0')}</td>
+       <td>${esc(plan[i][0])} → ${esc(b[0])}</td><td></td></tr>`).join('')}</table>` : '';
+    return;
+  }
+  $('ruleState').className = rc.state;
+  $('ruleState').textContent = RULE_LABEL[rc.state] || rc.state;
+  const last = rc.history[rc.history.length - 1];
+  $('ruleReason').textContent = ['passed', 'failed', 'discarded'].includes(rc.state) ? last.message : '';
+  $('ruleChips').innerHTML = (view.vote ? view.vote.expected : rc.submitted).map(w => {
+    const got = rc.submitted.includes(w), bad = rc.mismatch.includes(w);
+    return `<span class="chip ${got && !bad ? 'got' : ''}">${got ? (bad ? '≠' : '✓') : '…'} ${esc(w)}</span>`;
+  }).join('');
+  const plan = rc.plan;
+  const rows = [];
+  for (let i = 0; i < plan.length - 1; i++) {
+    const r = rc.pairs[i];
+    const cls = !r ? 'pending' : !r.pass ? 'fail' : (rc.state === 'checking' && i === rc.pairs.length - 1 ? 'latest' : '');
+    const mark = !r ? (['failed', 'discarded'].includes(rc.state) ? 'not checked' : '') : r.pass ? '✓ pass' : '✗ FAIL';
+    rows.push(`<tr class="${cls}"><td>T${String(i).padStart(2, '0')}→T${String(i + 1).padStart(2, '0')}</td>
+      <td>${esc(plan[i][0])} → ${esc(plan[i + 1][0])}</td>
+      <td class="${r ? (r.pass ? 'ok' : 'bad') : ''}">${mark}</td></tr>`);
+  }
+  $('rulePairs').innerHTML = rows.length ? `<table class="pairs">${rows.join('')}</table>`
+                                         : '<small>single task: no pairs to check</small>';
+  const t0 = rc.history.length ? rc.history[0].ts : 0;
+  $('ruleLog').textContent = rc.history.map(h =>
+    `+${((h.ts - t0) * 1000).toFixed(0).padStart(5)} ms  ${h.event}: ${h.message}`).join('\n');
+  // the dispatcher confirms back to the workers only if every pair passed
+  if (['failed', 'discarded'].includes(rc.state) && !view.execStarted && !view.notExecuted) {
+    view.notExecuted = true;
+    log(`not executed (dispatcher: ${rc.state === 'failed' ? 'rule check failed' : 'aborted'}): ${last.message}`);
+    setStatus(`not executed (dispatcher: ${rc.state === 'failed' ? 'rule violated' : 'aborted'})`, 'var(--fail)');
+  }
 }
 
 async function showRequest(requestId) {
@@ -344,13 +457,16 @@ function connectLive() {
     tracked = d.worker_id;
     $('trackLabel').textContent = `tracking ${tracked}`;
     renderSystem(d.system);
+    renderConfig(d.config);
     if (d.view) render(d.view);
     else if (!view) placeholder(`Select a scenario to run it on ${tracked}, or start the dispatcher.`);
   });
   on('plan', v => { if (pendingRun === v.request_id) pendingRun = null; render(v); });
   on('exec', applyExec);
   on('system', renderSystem);
-  on('vote', vote => { if (view && vote.request_id === view.request_id) renderVote(vote); });
+  on('config', renderConfig);
+  on('vote', vote => { if (view && vote.request_id === view.request_id) { view.vote = vote; renderVote(vote); renderRule(view.rule_check); } });
+  on('rule', rc => { if (view && rc.request_id === view.request_id) { view.rule_check = rc; renderRule(rc); } });
 }
 
 function mark(step, cls) {
@@ -410,6 +526,18 @@ function renderFault(d) {
       `restarts it and suspends the system until the voter is ready again.` : '';
 }
 
+function renderConfig(cfg) {
+  if (!cfg) return;
+  document.body.classList.toggle('demo', !!cfg.demo);
+  if (document.activeElement !== $('cfgDemo')) $('cfgDemo').checked = !!cfg.demo;
+}
+
+async function setConfig(changes) {
+  const r = await fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify(changes)});
+  if (!r.ok) alert((await r.json()).error);
+}
+
 async function injectFault(worker) {
   const r = await fetch('/api/fault', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({worker})});
@@ -436,9 +564,11 @@ function renderDispatcher(d) {
     const x = sent[i];
     const resp = x ? Object.keys(st.responses[x.request_id] || {}).length : null;
     const verdict = x ? (st.votes || {})[x.request_id] : null;
+    const rules = x ? (st.rules || {})[x.request_id] : null;
     const cls = x ? (i === last && state === 'running' ? 'sent current' : 'sent') : '';
     return `<li class="${cls}" data-key="${o.key}" data-request="${x ? x.request_id : ''}"><span>${i + 1}. ${esc(o.title)}</span>
-      <small>${x ? `${resp}/${n}` + (verdict ? ` · ${verdict}` : '') : ''}</small></li>`;
+      <small>${x ? `${resp}/${n}` + (verdict ? ` · ${verdict}` : '') +
+        (rules ? ` · rules ${rules === 'passed' ? '✓' : rules === 'failed' ? '✗' : rules}` : '') : ''}</small></li>`;
   }).join('');
   document.querySelectorAll('#dispList li').forEach(li => li.onclick = () =>
     li.dataset.request ? showRequest(li.dataset.request) : null);
@@ -457,7 +587,9 @@ async function pollWorkers() {
     const d = await (await fetch('/api/workers')).json();
     renderDispatcher(d);
     renderSystem(d.system);
+    renderConfig(d.config);
     renderFault(d);
+    renderRuleSet(d.rule_set);
     $('voterOnline').textContent = d.mqtt.enabled ? `voter ${d.voter || 'not seen'}` : 'voter needs MQTT';
     if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
     if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
@@ -485,6 +617,7 @@ async function pollWorkers() {
                                     body: JSON.stringify({action: 'loop', enabled: $('dispLoop').checked})});
     $('dispLoop').blur(); pollWorkers();
   };
+  $('cfgDemo').onchange = () => { setConfig({demo: $('cfgDemo').checked}); $('cfgDemo').blur(); };
   $('faultBtn').onclick = () => { $('faultBtn').disabled = true; injectFault($('faultWorker').textContent); };
   connectLive();
   pollWorkers(); setInterval(pollWorkers, 1000);

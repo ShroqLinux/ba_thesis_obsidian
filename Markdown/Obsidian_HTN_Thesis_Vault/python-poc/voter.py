@@ -19,6 +19,10 @@ its state; VOTER_RESTART_DELAY seconds) and then broadcasts system/ready, on
 which dispatcher and workers resume. It also broadcasts system/ready on
 startup.
 
+Demo mode (system/config): the match is revealed task by task ("checking",
+0.4 s per task) and the verdict is still published only after the last
+task; the restart after a node failure takes 3 s.
+
 Topics:
     in   input_task      start waiting for a request
     in   plan_result     hash sets from the workers
@@ -27,6 +31,9 @@ Topics:
     out  voter/events    JSON, QoS 1: the request's voter state after every
                          change (waiting -> receiving -> confirmed | rejected
                          | incomplete | no_plan)
+    out  voter/confirmed JSON, QoS 1: sent ONLY when a plan is confirmed --
+                         {request_id, confirmed_plan}; the workers start
+                         executing on it (nothing is sent for other verdicts)
     out  voter/online    "online" / "offline", retained (offline = last will)
 
 Environment:
@@ -47,7 +54,9 @@ from collections import Counter
 import paho.mqtt.client as mqtt
 
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
-                      TOPIC_VOTER_ONLINE, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY)
+                      TOPIC_VOTER_ONLINE, TOPIC_VOTER_CONFIRMED, TOPIC_NODE_FAILURE,
+                      TOPIC_SYSTEM_READY,
+                      TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -149,7 +158,7 @@ class Voter:
         threading.Thread(target=self._restart, args=(gen, node), daemon=True).start()
 
     def _restart(self, gen, node):
-        time.sleep(RESTART_DELAY)
+        time.sleep(DEMO['voter_restart'] if demo() else RESTART_DELAY)
         with self.lock:
             if gen != self.generation:      # another failure came in meanwhile
                 return
@@ -215,7 +224,7 @@ class Voter:
             if self.suspended:
                 return
             for r in self.requests.values():
-                if not r['decided'] and now >= r['deadline']:
+                if not r['decided'] and not r.get('checking') and now >= r['deadline']:
                     missing = [w for w in EXPECTED if w not in r['received']]
                     r['decided'] = True
                     r['state'] = 'incomplete'
@@ -224,6 +233,34 @@ class Voter:
 
     def _decide(self, r):
         verdict, tasks, plan = match(r['hash_sets'], r['plan_found'], EXPECTED)
+        if demo() and tasks:
+            r['checking'] = True
+            r['state'] = 'checking'
+            threading.Thread(target=self._reveal, daemon=True,
+                             args=(r, self.generation, verdict, tasks, plan)).start()
+        else:
+            self._finalize(r, verdict, tasks, plan)
+
+    def _reveal(self, r, gen, verdict, tasks, plan):
+        """Demo mode: publish the comparison task by task; the (atomic)
+        verdict follows only after the last task."""
+        n = len(EXPECTED)
+        for k, t in enumerate(tasks, 1):
+            time.sleep(DEMO['check_delay_per_task'])
+            with self.lock:
+                if gen != self.generation or r['decided']:
+                    return                 # discarded by a node failure meanwhile
+                r['tasks'] = tasks[:k]
+                label = '(end of plan)' if t['end'] else t['task_id']
+                self._event(r, 'checking', f'{label}: ' + (
+                    f'match {len(t["agree"])}/{n}' if t['ok'] else 'NO MAJORITY'))
+        with self.lock:
+            if gen != self.generation or r['decided']:
+                return
+            r['checking'] = False
+            self._finalize(r, verdict, tasks, plan)
+
+    def _finalize(self, r, verdict, tasks, plan):
         r.update(decided=True, state=verdict, tasks=tasks, confirmed_plan=plan)
         dissent = sorted({w for t in tasks for w in t['dissent']})
         if verdict == 'confirmed':
@@ -236,6 +273,11 @@ class Voter:
         else:
             r['reason'] = 'workers agree that no plan exists'
         self._event(r, verdict, r['reason'])
+        if verdict == 'confirmed':     # the only message back to the workers
+            self.client.publish(TOPIC_VOTER_CONFIRMED, json.dumps({
+                'request_id': r['request_id'], 'scenario': r['scenario'],
+                'confirmed_plan': plan, 'ts': time.time()}), qos=1)
+            log(f'{r["request_id"]}: confirmation sent to workers: execution may start')
 
     def _event(self, r, event, message):
         r['history'].append({'event': event, 'message': message, 'ts': time.time()})
@@ -257,14 +299,18 @@ def main():
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}; expecting {", ".join(EXPECTED)}, '
             f'timeout {TIMEOUT:g}s')
-        c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_PLAN_RESULT, 1), (TOPIC_NODE_FAILURE, 1)])
+        c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_PLAN_RESULT, 1), (TOPIC_NODE_FAILURE, 1),
+                     (TOPIC_CONFIG, 1)])
         c.publish(TOPIC_VOTER_ONLINE, 'online', qos=1, retain=True)
         voter.ready('voter started')
 
     def on_message(c, userdata, msg):
         try:
             data = json.loads(msg.payload)
-            if msg.topic == TOPIC_NODE_FAILURE:
+            if msg.topic == TOPIC_CONFIG:
+                apply_config(data)
+                log(f'config: {CONFIG}')
+            elif msg.topic == TOPIC_NODE_FAILURE:
                 voter.node_failure(data.get('node', '?'))
             elif msg.topic == TOPIC_INPUT_TASK:
                 voter.input_task(data)

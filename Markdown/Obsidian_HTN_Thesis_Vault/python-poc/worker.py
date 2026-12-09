@@ -20,6 +20,21 @@ Topics (WORKER_ID defaults to the container hostname):
                                   process exits; Docker restarts the container)
     sead/workers/<id>/fault       subscribed: fault injection for testing;
                                   "hang" stops heartbeats and planning
+    voter/confirmed               subscribed: the voter's confirmation of a
+                                  plan -> send it to the dispatcher
+    worker_plan                   JSON, QoS 1: the confirmed plan, to the
+                                  dispatcher's rule check
+    dispatcher/confirmed          subscribed: rule check passed -> execute
+    system/config                 subscribed (retained): demo mode
+
+Execution only after both confirmations: after planning the worker publishes
+its hash set and waits ("awaiting_vote"). On voter/confirmed it sends the
+confirmed (majority) plan to the dispatcher and waits again
+("awaiting_dispatcher"). Only on dispatcher/confirmed -- every task pair
+passed the rule set -- does it execute that plan. Without a confirmation
+nothing is executed; the waiting plan is dropped by the next input task or
+a node failure. Demo mode adds delays:
+worker-N publishes its hash set after N * 0.6 s, every step takes 2 s.
     sead/workers/<id>/heartbeat   JSON, QoS 0, every HEARTBEAT_INTERVAL s
     sead/workers/<id>/status      "online" / "offline", retained, QoS 1.
                                   "offline" is also the MQTT last will, so the
@@ -45,7 +60,9 @@ import paho.mqtt.client as mqtt
 import sead_htn                      # loads and registers the HTN domain
 from sead_htn import gtpyhop
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
-                      TOPIC_SYSTEM_READY, topic_restart, topic_fault)
+                      TOPIC_SYSTEM_READY, TOPIC_VOTER_CONFIRMED, TOPIC_WORKER_PLAN,
+                      TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO,
+                      apply_config, demo, topic_restart, topic_fault)
 from planner import plan_request, execute_plan
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
@@ -57,6 +74,15 @@ STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))
 TOPIC_HEARTBEAT = f'sead/workers/{WORKER_ID}/heartbeat'
 TOPIC_STATUS = f'sead/workers/{WORKER_ID}/status'
 TOPIC_EXEC = f'sead/workers/{WORKER_ID}/execution'
+
+
+def worker_number():
+    digits = ''.join(ch for ch in WORKER_ID if ch.isdigit())
+    return int(digits) if digits else 1
+
+
+def step_delay():
+    return DEMO['exec_step'] if demo() else STEP_DELAY
 
 
 def log(msg):
@@ -93,19 +119,25 @@ class Executor:
                                            args=(task, plan, self.cancel))
             self.thread.start()
 
+    def emit(self, rid, event, **fields):
+        """Publish one execution event for request `rid`."""
+        msg = dict(request_id=rid, worker_id=WORKER_ID, event=event,
+                   ts=time.time(), **fields)
+        self.client.publish(TOPIC_EXEC, json.dumps(msg), qos=1)
+        if event in ('failed', 'end', 'awaiting_vote'):
+            log(f'execution {rid}: {event} {fields.get("status", "")}'.rstrip())
+
     def _run(self, task, plan, cancel):
         rid = task['request_id']
 
         def emit(event, **fields):
             if event == 'end' and fields.get('status') == 'aborted':
                 fields['reason'] = self.abort_reason
-            msg = dict(request_id=rid, worker_id=WORKER_ID, event=event,
-                       ts=time.time(), **fields)
-            self.client.publish(TOPIC_EXEC, json.dumps(msg), qos=1)
-            if event in ('failed', 'end'):
-                log(f'execution {rid}: {event} {fields.get("status", "")}'.rstrip())
+            if event == 'start':
+                fields['confirmed'] = task.get('_confirmed', False)
+            self.emit(rid, event, **fields)
 
-        execute_plan(task, [tuple(a) for a in plan], STEP_DELAY, emit, cancel)
+        execute_plan(task, [tuple(a) for a in plan], step_delay(), emit, cancel)
 
 
 def main():
@@ -117,6 +149,9 @@ def main():
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     executor = Executor(client)
     mode = {'suspended': False, 'hung': False}
+    # the one request whose plan waits for the voter's confirmation
+    gate = {'pending': None, 'gen': 0}     # gen: bumped by every new task / suspension
+    gate_lock = threading.Lock()
 
     def on_connect(c, userdata, flags, reason_code, properties):
         if reason_code.is_failure:
@@ -125,7 +160,50 @@ def main():
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}')
         c.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
         c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1),
-                     (topic_restart(WORKER_ID), 1), (topic_fault(WORKER_ID), 1)])
+                     (topic_restart(WORKER_ID), 1), (topic_fault(WORKER_ID), 1),
+                     (TOPIC_VOTER_CONFIRMED, 1), (TOPIC_DISPATCHER_CONFIRMED, 1),
+                     (TOPIC_CONFIG, 1)])
+
+    def publish_result(task, result, gen):
+        """Publish the hash set (after the demo delay, if on), then wait for
+        the voter's confirmation before executing."""
+        if demo():
+            time.sleep(DEMO['publish_delay_per_worker'] * worker_number())
+        with gate_lock:
+            if gen != gate['gen'] or mode['suspended'] or mode['hung']:
+                return                     # superseded or suspended meanwhile
+            # register before publishing: no race with the voter's confirmation
+            gate['pending'] = {'rid': task['request_id'], 'task': task, 'stage': 'voter'}
+        client.publish(TOPIC_PLAN_RESULT, json.dumps(result), qos=1)
+        status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
+        log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
+            f'in {result["planning_ms"]:.2f} ms' + (' (demo delay)' if demo() else ''))
+        executor.emit(task['request_id'], 'awaiting_vote',
+                      plan=result['plan'], state=task['state'])
+
+    def voter_confirmed(msg):
+        """voter/confirmed: send the confirmed plan to the dispatcher."""
+        with gate_lock:
+            p = gate['pending']
+            if not p or p['rid'] != msg['request_id'] or p['stage'] != 'voter':
+                return                     # not the plan this worker is waiting with
+            p['stage'] = 'dispatcher'
+        rid = msg['request_id']
+        client.publish(TOPIC_WORKER_PLAN, json.dumps({
+            'request_id': rid, 'worker_id': WORKER_ID, 'scenario': msg.get('scenario'),
+            'plan': msg['confirmed_plan'], 'ts': time.time()}), qos=1)
+        log(f'voter confirmed {rid}: plan sent to the dispatcher')
+        executor.emit(rid, 'awaiting_dispatcher')
+
+    def dispatcher_confirmed(msg):
+        """dispatcher/confirmed: the rule check passed, execution may start."""
+        with gate_lock:
+            p = gate['pending']
+            if not p or p['rid'] != msg['request_id'] or p['stage'] != 'dispatcher':
+                return
+            gate['pending'] = None
+        log(f'dispatcher confirmed {msg["request_id"]}: executing the plan')
+        executor.start(dict(p['task'], _confirmed=True), msg['plan'])
 
     def restart():
         log('restart signal received: restarting')
@@ -134,6 +212,20 @@ def main():
                                       # Docker (restart: unless-stopped) restarts us
 
     def on_message(c, userdata, msg):
+        if msg.topic == TOPIC_CONFIG:
+            apply_config(msg.payload)
+            log(f'config: {CONFIG}')
+            return
+        if msg.topic in (TOPIC_VOTER_CONFIRMED, TOPIC_DISPATCHER_CONFIRMED):
+            try:
+                data = json.loads(msg.payload)
+                if msg.topic == TOPIC_VOTER_CONFIRMED:
+                    voter_confirmed(data)
+                else:
+                    dispatcher_confirmed(data)
+            except (ValueError, KeyError) as e:
+                log(f'invalid confirmation: {e!r}')
+            return
         if msg.topic == topic_restart(WORKER_ID):
             threading.Thread(target=restart, daemon=True).start()
             return
@@ -146,6 +238,9 @@ def main():
         if msg.topic == TOPIC_NODE_FAILURE:
             node = json.loads(msg.payload).get('node', '?')
             mode['suspended'] = True
+            with gate_lock:                # a waiting plan is dropped (reset)
+                gate['pending'] = None
+                gate['gen'] += 1
             log(f'node failure of {node}: suspended, resetting')
             threading.Thread(target=executor.abort, args=(f'node failure: {node}',),
                              daemon=True).start()
@@ -167,11 +262,15 @@ def main():
         except RuntimeError as e:          # planner cross-check failed
             log(f'planning error: {e}')
             return
-        c.publish(TOPIC_PLAN_RESULT, json.dumps(result), qos=1)
-        status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
-        log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
-            f'in {result["planning_ms"]:.2f} ms')
-        executor.start(task, result['plan'])
+        with gate_lock:                    # a new task supersedes a waiting one
+            gate['pending'] = None
+            gate['gen'] += 1
+            gen = gate['gen']
+        executor.abort('new input task')   # synchronous: must finish before a new start
+        if demo():
+            threading.Thread(target=publish_result, args=(task, result, gen), daemon=True).start()
+        else:
+            publish_result(task, result, gen)
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         log(f'disconnected: {reason_code}')
