@@ -159,11 +159,20 @@ Once the input has been distributed, the dispatcher remains passive while worker
 
 Each synchronization point in the cycle assumes that every participant eventually arrives. If a worker node stops responding, the voter keeps waiting for its hashes at \(sync 2\), and the dispatcher keeps waiting for a plan that never comes; nothing in the cycle itself can tell a slow node from a failed one. Synchronization for the intended behavior of the cluster therefore needs a counterpart that observes the nodes from outside the cycle and responds when this behavior is not met.
 
-The monitor can be designed in multiple ways. One possibility is to use a polling approach where the monitor periodically sends a message to the planner nodes, which then send a response. In this case, the monitor tracks the round trip time (RTT) to determine a timeout.
-The second possible design is to have all planner nodes periodically send the monitor their heartbeat messages without prior prompting from the monitor, this would be a push-style monitor. This reduces message count which is beneficial to real systems where data bus bandwidths are typically low and only necessary information is exchanged. The monitor then operates on a primary read functionality by tracking heartbeat messages with a defined timeout duration based on frequency. For a frequency \(f\), the timeout can be calculated as multiples \(n\) of the period \(T = \frac{1}{f}\) and \(T_{\text{timeout}} = n \cdot \frac{1}{f} = n \cdot T\).
-The frequency of the heartbeat messages would be constrained in a real avionic system at maximum by frequency of transmission of the bus system being used. Depending on how critical a redundant component is, this must be determined on a case-by-case basis to allocate properly the required bandwidth and occupancy rate per time on a bus.
+The monitor can be designed in multiple ways. One possibility is to use a polling approach where the monitor periodically sends a message to the planner nodes, which then send a response. In this case, the monitor tracks the round trip time (RTT) to determine a timeout. On example of this is illustrated in figure~\ref{fig:monitor-polling}, where the monitor sends a heartbeat request to each node, which responds with a heartbeat reply. The monitor then tracks the RTT and determines if a node has failed based on a defined timeout duration. This design is simple and easy to implement, but it has the drawback of increased message count, which can be problematic in real systems with low bandwidth.
 
-As the complementary function, the monitor must have a response for a watchdog timer expiration. If designed as a per-redundant-node monitor, this can be used to detect the unresponsive node and send a signal to restart specifically the affected node. This isn't the only possible design here, there are many other variations possible such as signaling the entire cluster that a node is currently unavailable (and restarting or other error-handling), which can be useful for larger systems where other dependent sub-systems would need to use their own fallback mechanism in a case of node failure.
+\input{figures/monitor_polling}
+
+The second possible design is to have all planner nodes periodically send the monitor their heartbeat messages without prior prompting from the monitor, this would be a push-style monitor.
+
+\input{figures/monitor_push}
+
+This reduces message count which is beneficial to real systems where data bus bandwidths are typically low and only necessary information is exchanged. The monitor then operates on a primary read functionality by tracking heartbeat messages with a defined timeout duration based on frequency. For a frequency \(f\), the timeout can be calculated as multiples \(n\) of the period \(T = \frac{1}{f}\) and \(T_{\text{timeout}} = n \cdot \frac{1}{f} = n \cdot T\).
+The frequency of the heartbeat messages would be constrained in a real avionic system at maximum by the bus frequency it sends on. Depending on how critical a redundant component is, this must be determined on a case-by-case basis to allocate properly the required bandwidth and occupancy rate per time on a bus.
+
+As the complementary function, the monitor must have a response for a timer expiration. For this, the following sequence is defined: the monitor receives a heartbeat message from a worker node, which resets the timer. If the timer expires, the monitor declares the node as failed and broadcasts a signal to halt the system. This triggers the system state to transition to Failure, where the dispatcher and voter clear their current state and wait for the node to restart.  
+
+\input{figures/monitor_timer}
 
 \section{Proof of Concept}
 % Explain the implementation, tools, and relevant design details.

@@ -1,0 +1,75 @@
+% Polling-based monitor (UML sequence diagram)
+% include with \input{figures/monitor_polling}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=1cm, y=0.7cm,
+      >=latex,
+      font=\footnotesize,
+      head/.style  ={draw, thick, rounded corners=2pt, minimum width=1.75cm,
+                     minimum height=0.85cm, align=center, inner sep=2pt},
+      ctrl/.style  ={head, fill=blue!6},
+      data/.style  ={head, fill=orange!8},
+      life/.style  ={dashed, black!45},
+      msg/.style   ={->, thick},
+      reply/.style ={->, thick, dashed},
+      mlbl/.style  ={font=\scriptsize, fill=white, inner sep=1pt},
+      act/.style   ={draw, fill=black!8, align=center, font=\scriptsize,
+                     rounded corners=2pt, inner sep=1.5pt, minimum width=1.5cm},
+      rcv/.style   ={circle, fill=black, inner sep=0pt, minimum size=2.5pt},
+      brk/.style   ={black!60, thin},
+      blbl/.style  ={font=\scriptsize, text=black!70, anchor=east, align=right},
+    ]
+    % Lifeline positions
+    \def\xm{0} \def\xa{3.0} \def\xb{5.2} \def\xc{7.4}
+    \def\ybot{-7.2}
+
+    % Heads
+    \node[ctrl] (mo) at (\xm,0) {Monitor};
+    \node[data] (w1) at (\xa,0) {Worker\\node 1};
+    \node[data] (w2) at (\xb,0) {Worker\\node 2};
+    \node[data] (w3) at (\xc,0) {Worker\\node 3};
+    \foreach \x/\n in {\xm/mo,\xa/w1,\xb/w2}
+      \draw[life] (\n.south) -- (\x,\ybot);
+    % node 3 fails between the two rounds
+    \draw[life] (w3.south) -- (\xc,-2.75);
+    \draw[life, black!20] (\xc,-2.75) -- (\xc,\ybot);
+    \draw[red!70!black, very thick] (\xc-0.2,-2.55) -- (\xc+0.2,-2.95)
+                                    (\xc-0.2,-2.95) -- (\xc+0.2,-2.55);
+    \node[font=\scriptsize\itshape, text=red!70!black, anchor=west]
+      at (\xc+0.3,-2.75) {failure};
+
+    % ---------------- Round 1: all nodes respond ----------------
+    \draw[msg] (\xm,-1.0) -- node[mlbl, above, pos=0.18] {poll} (\xc,-1.0);
+    \node[rcv] at (\xa,-1.0) {};
+    \node[rcv] at (\xb,-1.0) {};
+    \draw[reply] (\xa,-1.55) -- node[mlbl, above, pos=0.5] {response} (\xm,-1.55);
+    \draw[reply] (\xb,-1.85) -- (\xm,-1.85);
+    \draw[reply] (\xc,-2.15) -- (\xm,-2.15);
+
+    % RTT of node 1
+    \draw[brk] (-0.2,-1.0) -- (-0.35,-1.0) -- (-0.35,-1.55) -- (-0.2,-1.55);
+    \node[blbl] at (-0.4,-1.275) {RTT};
+
+    % ---------------- Round 2: node 3 does not respond ----------------
+    \draw[msg] (\xm,-3.5) -- node[mlbl, above, pos=0.18] {poll} (\xc,-3.5);
+    \node[rcv] at (\xa,-3.5) {};
+    \node[rcv] at (\xb,-3.5) {};
+    \draw[reply] (\xa,-4.05) -- (\xm,-4.05);
+    \draw[reply] (\xb,-4.35) -- (\xm,-4.35);
+
+    % timeout for node 3
+    \draw[brk] (-0.2,-3.5) -- (-0.35,-3.5) -- (-0.35,-5.3) -- (-0.2,-5.3);
+    \node[blbl] at (-0.4,-4.4) {timeout};
+
+    % poll period
+    \draw[brk] (-1.55,-1.0) -- (-1.7,-1.0) -- (-1.7,-3.5) -- (-1.55,-3.5);
+    \node[blbl] at (-1.75,-2.25) {poll\\period $T$};
+
+    \node[act, minimum width=2.1cm] at (\xm,-6.0) {timer expired:\\node 3 unresponsive};
+  \end{tikzpicture}
+
+  \caption{Monitor based on polling of the worker nodes.}
+  \label{fig:monitor-polling}
+\end{figure}

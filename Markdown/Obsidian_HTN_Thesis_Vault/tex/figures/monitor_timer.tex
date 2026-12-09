@@ -1,0 +1,35 @@
+% Watchdog timer of the monitor for one worker node (UML state machine)
+% include with \input{figures/monitor_timer}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      state/.style={draw, thick, rounded corners=8pt, fill=blue!6, align=center,
+                    minimum width=2.8cm, minimum height=1.0cm},
+      fail/.style ={state, fill=red!8, draw=red!60!black},
+      init/.style ={circle, fill=black, inner sep=0pt, minimum size=9pt},
+      trans/.style={->, thick},
+      lbl/.style  ={font=\footnotesize, align=center},
+    ]
+    \node[init]  (ini) at (0,0)   {};
+    \node[state] (run) at (3.2,0) {Timer running};
+    \node[fail]  (flt) at (9.4,0) {Node failed};
+
+    \draw[trans] (ini) -- node[lbl, above] {start} (run);
+
+    % heartbeat resets the timer
+    \draw[trans] ([xshift=-0.55cm]run.north) .. controls +(-0.3,1.4) and +(0.3,1.4)
+      .. ([xshift=0.55cm]run.north)
+      node[lbl, pos=0.5, above] {heartbeat received\\{\footnotesize\itshape / reset timer}};
+
+    % timer expires
+    \draw[trans] (run) -- node[lbl, above] {timer expired}
+      node[lbl, below, text=black!70] {\itshape / declare node failed,\\\itshape broadcast halt}
+      (flt);
+  \end{tikzpicture}
+
+  \caption{Watchdog timer of the monitor for one worker node.}
+  \label{fig:monitor-timer}
+\end{figure}
