@@ -158,6 +158,7 @@
 <body>
 <header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1>
   <div class="modes">
+    <a id="sysLink" href="/system" target="_blank" title="live architecture diagram">system diagram ↗</a>
     <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
     <label title="slow motion: staggered hash sets, task-by-task voting, slower execution and restart">
       <input type="checkbox" id="cfgDemo"> demo mode</label>
@@ -622,6 +623,13 @@ async function pollWorkers() {
   connectLive();
   pollWorkers(); setInterval(pollWorkers, 1000);
 })();
+</script>
+<script>
+// the diagram has its own port: point the header link there
+fetch('/api/system').then(r => r.json()).then(d => {
+  if (d.system_port && String(d.system_port) !== location.port)
+    document.getElementById('sysLink').href = `${location.protocol}//${location.hostname}:${d.system_port}/`;
+}).catch(() => {});
 </script>
 </body>
 </html>

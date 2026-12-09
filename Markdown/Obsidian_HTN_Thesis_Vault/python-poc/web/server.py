@@ -2,6 +2,7 @@
 Minimal local web UI for the SEAD HTN (sead_htn.py).
 
     python3 web/server.py          # then open http://127.0.0.1:8000
+                                   # (system diagram: http://127.0.0.1:8001)
 
 The HTN tree, plan and execution live-track one worker (TRACK_WORKER,
 default worker-1): its plans (plan_result) and its step-by-step simulated
@@ -12,6 +13,9 @@ web server plans and executes locally instead.
 
 Endpoints:
     GET  /                        the UI (index.html)
+    GET  /system                  live architecture diagram (system.html)
+    GET  /api/system              one status message per component + recent
+                                  message flows, for the diagram
     GET  /api/scenarios           scenario list with initial states
     POST /api/run                 {"scenario": KEY} -> input_task (or local plan)
     GET  /api/view[?request_id=]  tracked worker's result for a request
@@ -57,6 +61,10 @@ gtpyhop.verbose = 0
 TRACK_WORKER = os.environ.get('TRACK_WORKER', 'worker-1')
 LOCAL_STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))  # offline mode
 FAULT_WORKER = os.environ.get('FAULT_WORKER', 'worker-2')          # fault panel target
+SYSTEM_PORT = int(os.environ.get('SYSTEM_PORT', '8001'))          # diagram page port
+# port the browser uses for the diagram (differs from SYSTEM_PORT behind Docker port mapping)
+SYSTEM_PUBLIC_PORT = int(os.environ.get('SYSTEM_PUBLIC_PORT', str(SYSTEM_PORT)))
+MAIN_PUBLIC_PORT = int(os.environ.get('MAIN_PUBLIC_PORT', '8000'))   # main page, for the back link
 MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))  # shown in fault panel
 ###############################################################################
 # Worker monitor: subscribes to the workers' heartbeat and status topics.
@@ -207,12 +215,19 @@ def start_worker_monitor():
                      (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
                      (TOPIC_VOTER_ONLINE, 1), (TOPIC_NODE_FAILURE, 1),
                      (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
+                     ('worker_plan', 1), ('dispatcher/confirmed', 1),
                      (TOPIC_RULES, 1)])
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = False
 
     def on_message(c, userdata, msg):
+        try:
+            diagram_update(msg.topic, msg.payload)
+        except (KeyError, TypeError, IndexError, AttributeError):
+            pass
+        if msg.topic in ('worker_plan', 'dispatcher/confirmed'):
+            return                         # only used by the architecture diagram
         if msg.topic in (TOPIC_RULE_CHECK, TOPIC_RULES):
             try:
                 data = json.loads(msg.payload)
@@ -323,6 +338,172 @@ def config_snapshot():
     return dict(CONFIG, demo_delays=DEMO)
 
 
+###############################################################################
+# Architecture diagram (/system): one status message per component, updated
+# from the MQTT traffic, plus the time of the last message on every arrow.
+
+DIAGRAM_WORKERS = [w.strip() for w in os.environ.get(
+    'EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',') if w.strip()]
+_IDLE = {'dispatcher': 'idle: waiting for start', 'monitor': 'waiting for heartbeats',
+         'voter': 'ready: waiting for hash sets', 'actor': 'idle: no plan to execute'}
+COMPS = {name: {'msg': _IDLE.get(name, 'idle: waiting for input task'), 'level': 'idle', 'ts': 0}
+         for name in list(_IDLE) + DIAGRAM_WORKERS}
+FLOWS = {}                   # arrow -> {'ts', 'kind'}
+
+
+def comp(name, msg, level='info'):
+    COMPS[name] = {'msg': msg, 'level': level, 'ts': time.time()}
+
+
+def flow(name, kind='msg'):
+    f = FLOWS.get(name)
+    if kind == 'heartbeat' and f and f['kind'] == 'failure' and time.time() - f['ts'] < 3:
+        return                             # keep the failure flash visible
+    FLOWS[name] = {'ts': time.time(), 'kind': kind}
+
+
+def _short(rid):
+    return str(rid)[-6:]
+
+
+def diagram_update(topic, payload):
+    """Derive the components' current activity from one MQTT message."""
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        data = payload.decode(errors='replace')
+    parts = topic.split('/')
+
+    if topic == TOPIC_INPUT_TASK:
+        flow('input')
+        if data.get('source') == 'dispatcher':
+            comp('dispatcher', f'sent input task: {data.get("title")} (…{_short(data["request_id"])})')
+        for w in DIAGRAM_WORKERS:
+            if COMPS[w]['level'] not in ('fail', 'warn'):
+                comp(w, f'received input task {data.get("scenario")}: planning')
+    elif topic == TOPIC_PLAN_RESULT:
+        flow('plan')
+        n = len(data.get('plan', []))
+        comp(data['worker_id'], f'planned: {n} tasks, hash set sent to voter'
+             if data.get('success') else 'planned: no plan found, sent to voter')
+    elif topic == 'worker_plan':
+        flow('plan')
+    elif topic == 'dispatcher/confirmed':
+        flow('actor')
+    elif parts[-1] == 'execution':
+        w, ev = parts[2], data.get('event')
+        if ev == 'awaiting_vote':
+            comp(w, 'waiting for voter confirmation')
+        elif ev == 'awaiting_dispatcher':
+            comp(w, 'voter confirmed: plan sent to dispatcher')
+        elif ev == 'start':
+            comp(w, 'dispatcher confirmed: plan handed to actor nodes', 'ok')
+        elif ev == 'end':
+            st = data.get('status')
+            if st == 'aborted':
+                comp(w, f'execution aborted: {data.get("reason")}', 'warn')
+            elif st == 'success':
+                comp(w, 'plan executed: success, waiting for next input task', 'ok')
+            elif st == 'failed':
+                comp(w, f'execution failed at T{data.get("step", 0):02d}', 'fail')
+        if w == TRACK_WORKER:              # the actor nodes are simulated by the tracked worker
+            if ev == 'running':
+                a = data['action']
+                comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})', 'info')
+            elif ev == 'failed':
+                comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
+            elif ev == 'world':
+                comp('actor', f'world changed: {data["change"][0]}[{data["change"][1]}] = {data["change"][2]}', 'warn')
+            elif ev == 'end':
+                st = data.get('status')
+                comp('actor', {'success': 'plan executed: success', 'aborted': f'aborted: {data.get("reason")}',
+                               'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
+                     'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
+    elif topic == TOPIC_VOTER_EVENTS:
+        ev, rid = data.get('event'), _short(data.get('request_id'))
+        n = len(data.get('expected', []))
+        msg, level = {
+            'waiting': (f'…{rid}: waiting for hash sets', 'info'),
+            'received': (f'…{rid}: received hash set {len(data.get("received", []))}/{n}', 'info'),
+            'checking': (f'…{rid}: matching {data["history"][-1]["message"]}', 'info'),
+            'confirmed': (f'…{rid}: plan confirmed, workers notified', 'ok'),
+            'rejected': (f'…{rid}: rejected ({data.get("reason")})', 'fail'),
+            'incomplete': (f'…{rid}: incomplete ({data.get("reason")})', 'fail'),
+            'no_plan': (f'…{rid}: agreed, no plan exists', 'ok'),
+            'discarded': (f'…{rid}: hash sets discarded (node failure)', 'warn'),
+        }.get(ev, (ev, 'info'))
+        comp('voter', msg, level)
+    elif topic == TOPIC_VOTER_ONLINE and data == 'offline':
+        comp('voter', 'offline', 'fail')
+    elif topic == TOPIC_RULE_CHECK:
+        ev, last = data.get('event'), data['history'][-1]['message']
+        if ev == 'passed':
+            flow('actor')
+            comp('dispatcher', 'rule check passed: plan confirmed to actor nodes', 'ok')
+        elif ev == 'failed':
+            comp('dispatcher', f'rule violated, plan discarded: {last}', 'fail')
+        elif ev == 'checking':
+            comp('dispatcher', f'rule check: {last}')
+        elif ev == 'received':
+            comp('dispatcher', 'rule check: confirmed plan received from workers')
+        elif ev == 'discarded':
+            comp('dispatcher', 'rule check aborted (node failure)', 'warn')
+    elif topic == 'dispatcher/status':
+        st = data.get('state')
+        if st in ('idle', 'finished', 'stopped', 'waiting', 'suspended', 'offline'):
+            m = data.get('message') or ''
+            comp('dispatcher', m if m.startswith(st) else f'{st}: {m}'.rstrip(': '),
+                 {'finished': 'ok', 'stopped': 'idle', 'idle': 'idle', 'suspended': 'warn',
+                  'offline': 'fail'}.get(st, 'info'))
+    elif topic == TOPIC_NODE_FAILURE:
+        node = data.get('node', '?')
+        flow('monitor', 'failure')
+        comp('monitor', f'{node}: no heartbeat for {data.get("timeout_s", "?")} s: '
+             f'restart signal sent, node failure broadcast', 'fail')
+        comp('voter', 'suspended: discarding hash sets, restarting', 'warn')
+        comp('dispatcher', 'suspended: sends nothing', 'warn')
+        for w in DIAGRAM_WORKERS:
+            comp(w, 'failed: restart signal received', 'fail') if w == node else \
+                comp(w, 'suspended: reset, execution cancelled', 'warn')
+    elif topic == TOPIC_SYSTEM_READY:
+        comp('voter', 'restarted: system ready broadcast', 'ok')
+        if COMPS['dispatcher']['level'] == 'warn':
+            comp('dispatcher', 'resumed after system ready', 'info')
+        for w in DIAGRAM_WORKERS:
+            if COMPS[w]['level'] == 'warn':
+                comp(w, 'resumed after system ready', 'info')
+    elif topic == 'sead/monitor/worker_recovered':
+        comp('monitor', f'{data["worker_id"]} recovered: heartbeat resumed', 'ok')
+        comp(data['worker_id'], 'restarted: back online', 'ok')
+    elif len(parts) == 4 and parts[3] == 'heartbeat':
+        flow('monitor', 'heartbeat')
+    elif len(parts) == 4 and parts[3] == 'status' and data == 'offline':
+        comp(parts[2], 'offline: process exited, container restarting', 'fail')
+
+
+def diagram_snapshot():
+    now = time.time()
+    comps = {k: dict(v) for k, v in COMPS.items()}
+    # the monitor only publishes on failure/recovery: in between, show what it watches
+    m = comps['monitor']
+    if now - m['ts'] > 6 and MQTT_STATE['connected']:
+        ages = {w: (now - WORKERS[w]['seen']) if w in WORKERS and WORKERS[w]['seen'] else None
+                for w in DIAGRAM_WORKERS}
+        late = {w: a for w, a in ages.items() if a is None or a > 2}
+        if late:
+            w, a = next(iter(late.items()))
+            m.update(msg=f'{w}: no heartbeat for {a:.1f} s (timer {MONITOR_TIMEOUT:g} s)'
+                     if a is not None else f'{w}: no heartbeat seen yet', level='warn')
+        else:
+            m.update(msg=f'watching {len(ages)} workers: heartbeats OK, timers reset', level='ok')
+    return {'components': comps,
+            'flows': {k: {'age': round(now - v['ts'], 2), 'kind': v['kind']} for k, v in FLOWS.items()},
+            'system': {'state': SYSTEM['state'], 'failed_node': SYSTEM['failed_node']},
+            'mqtt': MQTT_STATE, 'demo': CONFIG['demo'], 'track_worker': TRACK_WORKER,
+            'workers': DIAGRAM_WORKERS, 'system_port': SYSTEM_PUBLIC_PORT,
+            'main_port': MAIN_PUBLIC_PORT}
+
+
 def workers_snapshot():
     now = time.time()
     return {'mqtt': MQTT_STATE,
@@ -360,6 +541,7 @@ def dispatcher_snapshot():
 # HTTP
 
 class Handler(BaseHTTPRequestHandler):
+    root_page = 'index.html'          # what '/' serves on this port
     def log_message(self, fmt, *args):
         pass
 
@@ -376,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == '/':
-                with open(os.path.join(HERE, 'index.html'), 'rb') as f:
+                with open(os.path.join(HERE, self.root_page), 'rb') as f:
                     body = f.read()
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -395,6 +577,16 @@ class Handler(BaseHTTPRequestHandler):
                 rid = q.get('request_id') or TRACK['latest']
                 v = view(rid) if rid else None
                 self._json(v if v else {'pending': True, 'request_id': rid})
+            elif url.path in ('/system', '/system.html'):
+                with open(os.path.join(HERE, 'system.html'), 'rb') as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif url.path == '/api/system':
+                self._json(diagram_snapshot())
             elif url.path == '/api/workers':
                 self._json(workers_snapshot())
             elif url.path == '/api/live':
@@ -433,6 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                 fault_phase('hung', f'fault injected: {worker} hangs (no heartbeats, no planning)',
                             reset=True)
             system_event(SYSTEM['state'], f'fault injected: {worker} hangs')
+            comp(worker, 'hung (fault injected): no heartbeats, no planning', 'fail')
             return self._json({'ok': True, 'worker': worker, 'fault': 'hang'})
         if url.path != '/api/dispatcher':
             return self._json({'error': 'not found'}, 404)
@@ -495,10 +688,18 @@ class Handler(BaseHTTPRequestHandler):
         self._json({'request_id': request_id, 'worker_id': TRACK_WORKER})
 
 
+class SystemHandler(Handler):
+    """Second port: '/' is the live architecture diagram (same API)."""
+    root_page = 'system.html'
+
+
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     host = os.environ.get('HOST', '127.0.0.1')
     start_worker_monitor()
+    sys_server = ThreadingHTTPServer((host, SYSTEM_PORT), SystemHandler)
+    threading.Thread(target=sys_server.serve_forever, daemon=True).start()
+    print(f'system diagram on http://{host}:{SYSTEM_PORT}', flush=True)
     server = ThreadingHTTPServer((host, port), Handler)
     print(f'SEAD HTN UI on http://{host}:{port}  (Ctrl+C to stop)', flush=True)
     try:

@@ -101,8 +101,12 @@ services:
       MQTT_HOST: mosquitto
       FAULT_WORKER: worker-2       # target of the fault-injection panel
       MONITOR_TIMEOUT: "5.0"       # keep equal to the monitor's (shown in the panel)
+      SYSTEM_PORT: "8001"          # diagram page, inside the container
+      SYSTEM_PUBLIC_PORT: ${SYSTEM_WEB_PORT:-8001}   # same as the host port below
+      MAIN_PUBLIC_PORT: ${WEB_PORT:-8000}
     ports:
       - "127.0.0.1:${WEB_PORT:-8000}:8000"
+      - "127.0.0.1:${SYSTEM_WEB_PORT:-8001}:8001"   # live architecture diagram
     depends_on:
       mosquitto:
         condition: service_healthy

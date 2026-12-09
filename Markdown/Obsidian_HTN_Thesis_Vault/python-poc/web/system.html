@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SEAD system architecture: live</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#d8dce3; --text:#1d2330; --muted:#6b7280;
+          --info:#2563eb; --ok:#15803d; --fail:#b91c1c; --warn:#d97706; --idle:#9ca3af; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card);
+           display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header a { color:var(--info); text-decoration:none; }
+  .badge { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600;
+           background:#e5e7eb; color:var(--muted); }
+  .badge.ok { background:#dcfce7; color:var(--ok); }
+  .badge.warn { background:#fef3c7; color:#92400e; }
+  .badge.fail { background:#fee2e2; color:var(--fail); }
+  #wrap { padding:16px 20px; }
+  #stage { position:relative; transform-origin:0 0; }
+  svg { position:absolute; left:0; top:0; overflow:visible; }
+  .plane { fill:#fff; stroke:#9aa3b2; stroke-width:1.2; }
+  .planeLabel { font:600 15px system-ui, sans-serif; fill:#4b5563; }
+  .arrow { stroke:#374151; stroke-width:1.6; fill:none; }
+  .arrow.dashed { stroke-dasharray:6 4; }
+  .arrow.active { stroke:var(--info); stroke-width:3; stroke-dasharray:10 6;
+                  animation:flow .6s linear infinite; }
+  .arrow.active.failure { stroke:var(--fail); }
+  .arrow.active.heartbeat { stroke:#60a5fa; stroke-width:2; }
+  @keyframes flow { to { stroke-dashoffset:-16; } }
+  .alabel { position:absolute; font-size:12px; color:#374151; background:var(--bg);
+            padding:0 3px; line-height:1.3; white-space:nowrap; }
+  .alabel.on { color:var(--info); font-weight:600; }
+  .alabel.on.failure { color:var(--fail); }
+  .box { position:absolute; background:var(--card); border:1.5px solid #374151; border-radius:6px;
+         padding:7px 9px; display:flex; flex-direction:column; gap:4px;
+         transition:border-color .2s, box-shadow .2s; }
+  .box.dashed { border-style:dashed; }
+  .box .name { font-weight:700; font-size:14px; display:flex; align-items:center; gap:6px; }
+  .box .sub { font-weight:400; color:var(--muted); font-size:11px; }
+  .msg { font-size:12px; line-height:1.3; display:flex; gap:6px; align-items:flex-start; }
+  .msg .dot { width:9px; height:9px; border-radius:50%; margin-top:3px; flex:none; background:var(--idle); }
+  .msg .age { color:var(--muted); font-size:10px; white-space:nowrap; margin-left:auto; padding-left:4px; }
+  .msg.lvl-ok .dot { background:var(--ok); }   .msg.lvl-info .dot { background:var(--info); }
+  .msg.lvl-warn .dot { background:var(--warn); } .msg.lvl-fail .dot { background:var(--fail); }
+  .box.lvl-fail { border-color:var(--fail); box-shadow:0 0 0 3px #fee2e2; }
+  .box.lvl-warn { border-color:var(--warn); box-shadow:0 0 0 3px #fef3c7; }
+  .box.fresh { box-shadow:0 0 0 3px #dbeafe; }
+  .shadow { position:absolute; background:var(--card); border:1.5px solid #374151; border-radius:6px; }
+  .wrow { border-top:1px solid #eef0f3; padding-top:4px; }
+  .wrow .wname { font-weight:600; font-size:12px; width:64px; flex:none; }
+  .wrow.lvl-fail .wname { color:var(--fail); } .wrow.lvl-warn .wname { color:#92400e; }
+  .note { color:var(--muted); font-size:12px; margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SEAD system architecture: live</h1>
+  <span id="sys" class="badge">system: -</span>
+  <span id="mqtt" class="badge">MQTT: -</span>
+  <span id="demo" class="badge warn" style="display:none">DEMO MODE · ARTIFICIAL DELAYS</span>
+  <a id="mainLink" href="/">← main page</a>
+</header>
+<div id="wrap"><div id="stage"><svg id="svg"></svg></div>
+  <div class="note" id="note"></div>
+</div>
+<script>
+// Layout follows the TikZ figure: (x, y) in figure units, mapped to pixels.
+const U = 72, X = x => (x + 0.4) * U, Y = y => (3.5 - y) * U;
+const W = X(15.2), H = Y(-5.4);
+const stage = document.getElementById('stage'), svg = document.getElementById('svg');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+svg.setAttribute('width', W); svg.setAttribute('height', H);
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent = svg) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e); return e;
+}
+el('defs', {}).innerHTML =
+  ['#374151', '#2563eb', '#b91c1c', '#60a5fa'].map((c, i) =>
+    `<marker id="ah${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`).join('');
+
+// planes
+function plane(x1, y1, x2, y2, label, anchor) {
+  el('rect', {class: 'plane', x: X(x1), y: Y(y2), width: X(x2) - X(x1), height: Y(y1) - Y(y2), rx: 4});
+  const t = el('text', {class: 'planeLabel', y: Y(y2) + 22,
+    x: anchor === 'end' ? X(x2) - 12 : X(x1) + 12, 'text-anchor': anchor});
+  t.textContent = label;
+}
+plane(0, 0, 9.6, 2.5, 'Control plane', 'end');
+plane(0, -5.0, 14.8, -1.5, 'Data plane', 'start');
+
+// component boxes (centre x, centre y, width, height in figure units)
+function box(id, cx, cy, w, h, title, sub, cls = '') {
+  const d = document.createElement('div');
+  d.className = 'box ' + cls; d.id = id;
+  Object.assign(d.style, {left: X(cx - w / 2) + 'px', top: Y(cy + h / 2) + 'px',
+                          width: w * U + 'px', minHeight: h * U + 'px'});
+  d.innerHTML = `<div class="name">${title}${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
+  stage.appendChild(d); return d;
+}
+const BW = 2.65, BH = 1.3;
+const boxes = {
+  dispatcher: box('dispatcher', 1.9, 0.95, BW, BH, 'Dispatcher'),
+  monitor:    box('monitor', 4.8, 0.95, BW, BH, 'Monitor'),
+  voter:      box('voter', 7.7, 0.95, BW, BH, 'Voter'),
+};
+for (const k in boxes) boxes[k].insertAdjacentHTML('beforeend', `<div class="msg" id="m-${k}"></div>`);
+// stacked planner nodes
+const PX = 4.8, PY = -3.35, PW = 4.6, PH = 2.5;
+for (const off of [2, 1]) {
+  const s = document.createElement('div'); s.className = 'shadow';
+  Object.assign(s.style, {left: X(PX - PW / 2) + off * 6 + 'px', top: Y(PY + PH / 2) + off * 6 + 'px',
+                          width: PW * U + 'px', height: PH * U + 'px'});
+  stage.appendChild(s);
+}
+boxes.planner = box('planner', PX, PY, PW, PH, 'Planner nodes', 'GTPyhop · redundant');
+boxes.actor = box('actor', 12.2, PY, 3.4, 1.7, 'Actor nodes', '(black box)', 'dashed');
+boxes.actor.insertAdjacentHTML('beforeend', '<div class="msg" id="m-actor"></div>');
+
+// arrows: polyline points in figure units
+const PTOP = PY + PH / 2, CBOT = 0.95 - BH / 2, ATOP = PY + 1.7 / 2;
+function arrow(id, pts, dashed, both) {
+  const p = el('path', {id: 'a-' + id, class: 'arrow' + (dashed ? ' dashed' : ''),
+    d: pts.map((q, i) => (i ? 'L' : 'M') + X(q[0]) + ',' + Y(q[1])).join(' '),
+    'marker-end': 'url(#ah0)'});
+  if (both) p.setAttribute('marker-start', 'url(#ah0)');
+  return p;
+}
+function label(id, x, y, html, align = 'left') {
+  const d = document.createElement('div'); d.className = 'alabel'; d.id = 'l-' + id;
+  d.innerHTML = html; d.style.top = Y(y) + 'px';
+  if (align === 'right') d.style.right = (W - X(x)) + 'px'; else d.style.left = X(x) + 'px';
+  if (align === 'center') d.style.transform = 'translateX(-50%)';
+  stage.appendChild(d);
+}
+const arrows = {
+  input:   arrow('input', [[3.6, 0], [3.6, PTOP + 0.05]]),
+  plan:    arrow('plan', [[6.2, PTOP], [6.2, 0]]),
+  monitor: arrow('monitor', [[4.8, CBOT - 0.05], [4.8, PTOP + 0.05]], true, true),
+  actor:   arrow('actor', [[1.9, 0.95 + BH / 2], [1.9, 3.1], [12.2, 3.1], [12.2, ATOP + 0.05]]),
+};
+label('input', 3.5, -0.2, 'initial state, goal<br>(high-level tasks)', 'right');
+label('monitor', 4.8, -0.75, '<div style="text-align:center">monitoring,<br>state management</div>', 'center');
+label('plan', 6.3, -0.2, 'task plan<br><span style="color:#6b7280">hash sets · confirmed plan</span>');
+label('actor', 7.0, 3.45, 'task plan <span style="color:#6b7280">(rule check passed)</span>', 'center');
+
+// worker rows inside the planner box
+let workers = [];
+function ensureWorkers(list) {
+  if (list.join() === workers.join()) return;
+  workers = list;
+  boxes.planner.querySelectorAll('.wrow').forEach(e => e.remove());
+  for (const w of list)
+    boxes.planner.insertAdjacentHTML('beforeend',
+      `<div class="msg wrow" id="m-${w}"><span class="wname">${w}</span></div>`);
+}
+
+function fmtAge(ts) {
+  if (!ts) return '';
+  const a = Date.now() / 1000 - ts;
+  return a < 1 ? 'now' : a < 60 ? Math.round(a) + ' s' : Math.round(a / 60) + ' min';
+}
+function setMsg(id, c, keepName) {
+  const e = document.getElementById('m-' + id); if (!e) return;
+  const name = keepName ? e.querySelector('.wname').outerHTML : '';
+  e.className = 'msg ' + (keepName ? 'wrow ' : '') + 'lvl-' + c.level;
+  e.innerHTML = name + `<span class="dot"></span><span>${esc(c.msg)}</span><span class="age">${fmtAge(c.ts)}</span>`;
+}
+const esc = s => String(s).replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
+
+function render(d) {
+  const C = d.components;
+  ensureWorkers(d.workers);
+  for (const k of ['dispatcher', 'monitor', 'voter', 'actor']) {
+    setMsg(k, C[k]);
+    const b = boxes[k];
+    b.classList.remove('lvl-fail', 'lvl-warn', 'fresh');
+    if (C[k].level === 'fail' || C[k].level === 'warn') b.classList.add('lvl-' + C[k].level);
+    else if (C[k].ts && Date.now() / 1000 - C[k].ts < 1.5) b.classList.add('fresh');
+  }
+  for (const w of d.workers) setMsg(w, C[w], true);
+  const worst = d.workers.map(w => C[w].level);
+  boxes.planner.classList.remove('lvl-fail', 'lvl-warn');
+  if (worst.includes('fail')) boxes.planner.classList.add('lvl-fail');
+  else if (worst.includes('warn')) boxes.planner.classList.add('lvl-warn');
+
+  const MARK = {failure: 2, heartbeat: 3};
+  for (const k in arrows) {
+    const f = d.flows[k], a = arrows[k];
+    const on = f && f.age < (f.kind === 'failure' ? 3 : f.kind === 'heartbeat' ? 0.35 : 1.5);
+    a.setAttribute('class', 'arrow' + (k === 'monitor' ? ' dashed' : '') +
+                   (on ? ' active ' + f.kind : ''));
+    const m = `url(#ah${on ? (MARK[f.kind] || 1) : 0})`;
+    a.setAttribute('marker-end', m);
+    if (k === 'monitor') a.setAttribute('marker-start', m);
+    document.getElementById('l-' + k).classList.toggle('on', !!on && f.kind !== 'heartbeat');
+    document.getElementById('l-' + k).classList.toggle('failure', !!on && f.kind === 'failure');
+  }
+
+  const sys = document.getElementById('sys');
+  sys.textContent = 'system: ' + d.system.state + (d.system.failed_node ? ` (${d.system.failed_node})` : '');
+  sys.className = 'badge ' + ({running: 'ok', ready: 'ok', suspended: 'fail', recovering: 'warn'}[d.system.state] || '');
+  const mq = document.getElementById('mqtt');
+  mq.textContent = 'MQTT: ' + (d.mqtt.connected ? 'connected' : 'disconnected');
+  mq.className = 'badge ' + (d.mqtt.connected ? 'ok' : 'fail');
+  document.getElementById('demo').style.display = d.demo ? '' : 'none';
+  if (location.port === String(d.system_port) && d.main_port)
+    document.getElementById('mainLink').href = `${location.protocol}//${location.hostname}:${d.main_port}/`;
+  document.getElementById('note').textContent =
+    `Actor nodes are a black box: execution is simulated by the planner nodes; the status shown is ${d.track_worker}'s execution. ` +
+    'Arrows light up when a message passes on that path.';
+}
+
+async function poll() {
+  try { render(await (await fetch('/api/system')).json()); }
+  catch (e) { document.getElementById('mqtt').textContent = 'web server unreachable'; }
+  setTimeout(poll, 400);
+}
+function fit() {
+  const s = Math.min(1, (window.innerWidth - 40) / W);
+  stage.style.transform = `scale(${s})`;
+  document.getElementById('wrap').style.height = (H * s + 60) + 'px';
+}
+window.addEventListener('resize', fit); fit(); poll();
+</script>
+</body>
+</html>
