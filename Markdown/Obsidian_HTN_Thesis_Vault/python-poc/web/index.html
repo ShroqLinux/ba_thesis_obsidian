@@ -113,9 +113,15 @@
             white-space:pre-wrap; color:var(--muted); }
   #sysLog .latest { color:var(--text); }
   section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
-  button.fail { font:10px system-ui; padding:1px 6px; border:1px solid var(--fail); color:var(--fail);
-                background:#fff; border-radius:4px; cursor:pointer; margin-left:6px; }
-  button.fail:disabled { opacity:.35; cursor:default; }
+  #faultBtn { font:inherit; font-size:12px; padding:5px 10px; border:0; border-radius:4px; color:#fff;
+              background:var(--fail); cursor:pointer; width:100%; }
+  #faultBtn:disabled { opacity:.4; cursor:default; }
+  #faultPhase { font-weight:600; font-size:12px; margin:8px 0 4px; }
+  #faultHint { color:var(--muted); font-size:11px; }
+  #faultLog { font:11px ui-monospace, monospace; margin-top:6px; white-space:pre-wrap; }
+  .meter { height:6px; background:#eef0f3; border-radius:3px; overflow:hidden; margin:4px 0; }
+  .meter div { height:100%; background:var(--run); transition:width .9s linear; }
+  label.loop { font-size:12px; display:flex; align-items:center; gap:3px; cursor:pointer; }
   #voterState.discarded { background:var(--fail); }
   .noplan { color:var(--fail); font-weight:600; }
 
@@ -136,9 +142,17 @@
       <div id="sysLog"></div>
     </section>
     <section><h2>Workers (MQTT)</h2><table id="workers"></table></section>
+    <section id="faultSection"><h2>Fault injection · <span id="faultWorker">worker-2</span></h2>
+      <button id="faultBtn">Inject node failure</button>
+      <div id="faultPhase"></div>
+      <div id="faultMeter"></div>
+      <div id="faultLog"></div>
+      <div id="faultHint"></div>
+    </section>
     <section><h2>Dispatcher</h2>
       <div class="disp-head">
         <button id="dispStart">Start</button><button id="dispStop">Stop</button>
+        <label class="loop" title="repeat the run until stopped"><input type="checkbox" id="dispLoop"> loop</label>
         <span id="dispState">-</span>
       </div>
       <div id="dispMsg"></div>
@@ -365,6 +379,37 @@ function renderSystem(sys) {
   $('sysLog').scrollTop = 1e9;
 }
 
+const FAULT_PHASES = {
+  idle:       ['healthy', 'var(--ok)'],
+  hung:       ['hung: no heartbeats', 'var(--run)'],
+  detected:   ['failure detected: restart signal sent, system suspended', 'var(--fail)'],
+  restarting: ['restarting (container)', 'var(--fail)'],
+  recovered:  ['recovered', 'var(--ok)'],
+};
+
+function renderFault(d) {
+  const f = d.fault;
+  if (!f) return;
+  const w = d.workers.find(x => x.id === f.worker);
+  $('faultWorker').textContent = f.worker;
+  const busy = ['hung', 'detected', 'restarting'].includes(f.phase);
+  const alive = w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
+  $('faultBtn').disabled = !d.mqtt.connected || busy || !alive;
+  const [label, color] = FAULT_PHASES[f.phase] || [f.phase, 'var(--muted)'];
+  $('faultPhase').textContent = label; $('faultPhase').style.color = color;
+  $('faultSection').classList.toggle('suspended', busy);
+  if (f.phase === 'hung' && w && w.age_s !== null) {
+    const pct = Math.min(100, 100 * w.age_s / f.monitor_timeout);
+    $('faultMeter').innerHTML = `<small>no heartbeat for ${w.age_s.toFixed(1)} s of ${f.monitor_timeout} s (monitor timeout)</small>
+      <div class="meter"><div style="width:${pct}%"></div></div>`;
+  } else $('faultMeter').innerHTML = '';
+  const t0 = f.history.length ? f.history[0].ts : 0;
+  $('faultLog').textContent = f.history.map(h => `+${(h.ts - t0).toFixed(1).padStart(5)} s  ${h.message}`).join('\n');
+  $('faultHint').textContent = f.phase === 'idle'
+    ? `${f.worker} stops sending heartbeats (hang). The monitor detects it after ${f.monitor_timeout} s, ` +
+      `restarts it and suspends the system until the voter is ready again.` : '';
+}
+
 async function injectFault(worker) {
   const r = await fetch('/api/fault', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                        body: JSON.stringify({worker})});
@@ -381,6 +426,8 @@ function renderDispatcher(d) {
   $('dispStart').disabled = !usable || active;
   $('dispStop').disabled = !usable || !active;
   $('dispMsg').textContent = st ? (st.message || '') : '';
+  $('dispLoop').disabled = !usable;
+  if (st && document.activeElement !== $('dispLoop')) $('dispLoop').checked = !!st.loop;
   if (!st || !st.order) { $('dispList').innerHTML = ''; return; }
   const sent = Object.fromEntries((st.dispatched || []).map(x => [x.index, x]));
   const last = (st.dispatched || []).length - 1;
@@ -410,6 +457,7 @@ async function pollWorkers() {
     const d = await (await fetch('/api/workers')).json();
     renderDispatcher(d);
     renderSystem(d.system);
+    renderFault(d);
     $('voterOnline').textContent = d.mqtt.enabled ? `voter ${d.voter || 'not seen'}` : 'voter needs MQTT';
     if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
     if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
@@ -419,11 +467,8 @@ async function pollWorkers() {
                   : w.status === 'offline' ? 'offline'
                   : (w.age_s !== null && w.age_s > 3 ? 'stale' : 'alive');
       return `<tr><td><span class="dot ${state}"></span>${esc(w.id)}</td>
-        <td>${state}<button class="fail" data-worker="${esc(w.id)}" title="simulate a hang: the worker stops sending heartbeats"
-             ${state === 'alive' ? '' : 'disabled'}>fail</button>
-        <br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
+        <td>${state}<br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
     }).join('');
-    document.querySelectorAll('button.fail').forEach(b => b.onclick = () => injectFault(b.dataset.worker));
   } catch (e) { $('workers').innerHTML = '<tr><td>web server unreachable</td></tr>'; }
 }
 
@@ -435,6 +480,12 @@ async function pollWorkers() {
   document.querySelectorAll('.scenario').forEach(b => b.onclick = () => select(b.dataset.key));
   $('dispStart').onclick = () => dispatcherAction('start');
   $('dispStop').onclick = () => dispatcherAction('stop');
+  $('dispLoop').onchange = async () => {
+    await fetch('/api/dispatcher', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                    body: JSON.stringify({action: 'loop', enabled: $('dispLoop').checked})});
+    $('dispLoop').blur(); pollWorkers();
+  };
+  $('faultBtn').onclick = () => { $('faultBtn').disabled = true; injectFault($('faultWorker').textContent); };
   connectLive();
   pollWorkers(); setInterval(pollWorkers, 1000);
 })();

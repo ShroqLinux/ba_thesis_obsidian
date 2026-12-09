@@ -99,6 +99,8 @@ services:
     environment:
       HOST: 0.0.0.0
       MQTT_HOST: mosquitto
+      FAULT_WORKER: worker-2       # target of the fault-injection panel
+      MONITOR_TIMEOUT: "5.0"       # keep equal to the monitor's (shown in the panel)
     ports:
       - "127.0.0.1:${WEB_PORT:-8000}:8000"
     depends_on:

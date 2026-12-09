@@ -17,8 +17,10 @@ Endpoints:
     GET  /api/view[?request_id=]  tracked worker's result for a request
                                   (default: its latest), incl. tree
     GET  /api/workers             workers, dispatcher status, tracked worker
-    POST /api/dispatcher          {"action": "start" | "stop"} -> dispatcher/control
-    POST /api/fault               {"worker": ID} -> inject a "hang" fault (testing)
+    POST /api/dispatcher          {"action": "start" | "stop"} or
+                                  {"action": "loop", "enabled": bool} -> dispatcher/control
+    POST /api/fault               {"worker": ID} -> inject a "hang" fault (testing);
+                                  the UI's fault panel targets FAULT_WORKER (worker-2)
     GET  /api/live                Server-Sent Events: the tracked worker's
                                   plans ("plan") and execution steps ("exec")
 """
@@ -51,6 +53,8 @@ except ImportError:                  # MQTT is optional when run locally
 gtpyhop.verbose = 0
 TRACK_WORKER = os.environ.get('TRACK_WORKER', 'worker-1')
 LOCAL_STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))  # offline mode
+FAULT_WORKER = os.environ.get('FAULT_WORKER', 'worker-2')          # fault panel target
+MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))  # shown in fault panel
 ###############################################################################
 # Worker monitor: subscribes to the workers' heartbeat and status topics.
 
@@ -66,6 +70,20 @@ EXECS = {}                   # request_id -> tracked worker's execution events
 VOTES = {}                   # request_id -> latest voter state (voter/events)
 VOTER = {'online': None}     # voter/online
 SYSTEM = {'state': 'ready', 'failed_node': None, 'log': []}   # failure handling
+
+
+# Fault injection on FAULT_WORKER, phase by phase:
+# idle -> hung -> detected (monitor) -> restarting -> recovered
+FAULT = {'worker': FAULT_WORKER, 'phase': 'idle', 'history': []}
+
+
+def fault_phase(phase, message, reset=False):
+    if reset:
+        FAULT['history'] = []
+    if phase:
+        FAULT['phase'] = phase
+    FAULT['history'] = FAULT['history'] + [{'phase': phase or FAULT['phase'],
+                                            'message': message, 'ts': time.time()}]
 
 
 def system_event(state, message, failed_node=None):
@@ -197,9 +215,14 @@ def start_worker_monitor():
                 w = WORKERS.setdefault(node, {'status': None, 'last': None,
                                               'seen': None, 'monitor': None})
                 w['monitor'] = 'failed'
+                if node == FAULT_WORKER:
+                    fault_phase('detected', f'monitor: no heartbeat for {MONITOR_TIMEOUT:g} s -> '
+                                f'restart signal + node failure broadcast')
                 system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
                              f'restart signal sent, all components suspended', node)
             else:
+                if FAULT['phase'] in ('detected', 'restarting'):
+                    fault_phase(None, 'voter restarted: system ready, components resume')
                 system_event('ready', f'system ready: {data.get("reason")}; resuming')
             return
         if msg.topic == TOPIC_VOTER_ONLINE:
@@ -242,6 +265,8 @@ def start_worker_monitor():
                                                      'seen': None, 'monitor': None})
             w['monitor'] = 'failed' if parts[2] == 'worker_failed' else 'ok'
             if parts[2] == 'worker_recovered':
+                if ev['worker_id'] == FAULT_WORKER and FAULT['phase'] != 'idle':
+                    fault_phase('recovered', f'{FAULT_WORKER} back: heartbeat resumed (seq 0)')
                 system_event(SYSTEM['state'], f'{ev["worker_id"]} recovered: heartbeat resumed')
             return
         _, _, wid, kind = parts
@@ -249,6 +274,9 @@ def start_worker_monitor():
                                      'monitor': None})
         if kind == 'status':
             w['status'] = msg.payload.decode()
+            if (wid == FAULT_WORKER and w['status'] == 'offline'
+                    and FAULT['phase'] in ('hung', 'detected')):
+                fault_phase('restarting', f'{wid} exited; Docker restarts the container')
         elif kind == 'heartbeat':
             try:
                 w['last'] = json.loads(msg.payload)
@@ -276,6 +304,7 @@ def workers_snapshot():
             'dispatcher': dispatcher_snapshot(),
             'voter': VOTER['online'],
             'system': SYSTEM,
+            'fault': dict(FAULT, monitor_timeout=MONITOR_TIMEOUT),
             'tracked': {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
                         'latest': TRACK['latest']}}
 
@@ -357,17 +386,21 @@ class Handler(BaseHTTPRequestHandler):
             if MQTT_CLIENT is None or not MQTT_STATE['connected']:
                 return self._json({'error': 'MQTT broker not connected'}, 503)
             MQTT_CLIENT.publish(topic_fault(worker), 'hang', qos=1)
+            if worker == FAULT_WORKER:
+                fault_phase('hung', f'fault injected: {worker} hangs (no heartbeats, no planning)',
+                            reset=True)
             system_event(SYSTEM['state'], f'fault injected: {worker} hangs')
             return self._json({'ok': True, 'worker': worker, 'fault': 'hang'})
         if url.path != '/api/dispatcher':
             return self._json({'error': 'not found'}, 404)
         action = body.get('action')
-        if action not in ('start', 'stop'):
-            return self._json({'error': 'action must be "start" or "stop"'}, 400)
+        if action not in ('start', 'stop', 'loop'):
+            return self._json({'error': 'action must be "start", "stop" or "loop"'}, 400)
         if MQTT_CLIENT is None or not MQTT_STATE['connected']:
             return self._json({'error': 'MQTT broker not connected'}, 503)
-        MQTT_CLIENT.publish('dispatcher/control', action, qos=1)
-        self._json({'ok': True, 'action': action})
+        command = action if action != 'loop' else ('loop on' if body.get('enabled') else 'loop off')
+        MQTT_CLIENT.publish('dispatcher/control', command, qos=1)
+        self._json({'ok': True, 'command': command})
 
     def _live(self):
         """Server-Sent Events stream of the tracked worker's activity. Starts

@@ -4,7 +4,7 @@ Dispatcher: publishes the ready SEAD scenarios, one at a time, on the
 
 The dispatcher is a long-running service controlled over MQTT:
 
-    dispatcher/control  in   "start" or "stop" (e.g. from the web UI)
+    dispatcher/control  in   "start", "stop", "loop on" or "loop off" (e.g. from the web UI)
     dispatcher/status   out  JSON, retained: current state and progress
                              (last will: {"state": "offline"})
 
@@ -30,6 +30,8 @@ Environment:
     WAIT_TIMEOUT        max seconds to wait for the workers  (default: 60)
     DISPATCH_INTERVAL   seconds between input tasks          (default: 10)
     AUTO_START          start a run on startup: true/false   (default: false)
+    LOOP                repeat runs until stopped: true/false (default: false;
+                        can be toggled at runtime with "loop on"/"loop off")
 """
 
 import json
@@ -53,6 +55,7 @@ EXPECTED = [w.strip() for w in
 WAIT_TIMEOUT = float(os.environ.get('WAIT_TIMEOUT', '60'))
 INTERVAL = float(os.environ.get('DISPATCH_INTERVAL', '10'))
 AUTO_START = os.environ.get('AUTO_START', 'false').lower() in ('1', 'true', 'yes')
+LOOP = os.environ.get('LOOP', 'false').lower() in ('1', 'true', 'yes')
 ALIVE_WINDOW = 3.0           # a worker counts as alive if it beat within this (s)
 
 # Ready scenarios (all produce a plan), in a plausible order for a SEAD
@@ -85,6 +88,7 @@ class Dispatcher:
         self.interrupted = threading.Event()   # a node failure happened during a run
         self.state_before_suspend = 'idle'
         self.verdicts = {}                     # request_id -> voter state
+        self.loop = LOOP                       # repeat the run until stopped
 
     # --- node failure / system ready ------------------------------------------
 
@@ -122,7 +126,8 @@ class Dispatcher:
             msg = dict(self.status,
                        order=[{'key': k, 'title': sead_htn.SCENARIOS[k]['title']}
                               for k in MISSION_ORDER],
-                       expected_workers=EXPECTED, interval_s=INTERVAL, ts=time.time())
+                       expected_workers=EXPECTED, interval_s=INTERVAL, loop=self.loop,
+                       ts=time.time())
         self.client.publish(TOPIC_DISPATCHER_STATUS, json.dumps(msg), qos=1, retain=True)
 
     # --- inputs ---------------------------------------------------------------
@@ -137,9 +142,13 @@ class Dispatcher:
                 log('start ignored: a run is already active')
                 return
             self.stop_run = threading.Event()
-            self.thread = threading.Thread(target=self._run, args=(self.stop_run,),
+            self.thread = threading.Thread(target=self._run_loop, args=(self.stop_run,),
                                            daemon=True)
             self.thread.start()
+        elif command in ('loop on', 'loop off'):
+            self.loop = command == 'loop on'
+            log(f'loop {"enabled" if self.loop else "disabled"}')
+            self.publish_status()
         elif command == 'stop':
             if self.thread and self.thread.is_alive():
                 log('stop requested')
@@ -193,17 +202,32 @@ class Dispatcher:
                 return 'done'
         return 'elapsed'
 
-    def _run(self, stop):
+    def _run_loop(self, stop):
+        """One run, or with loop enabled, one cycle after another until
+        stopped (unticking loop lets the current cycle finish)."""
+        cycle = 0
+        while True:
+            cycle += 1
+            state, message = self._run(stop, cycle)
+            if state == 'stopped' or not self.loop:
+                return self._finish(state, message)
+            log(f'cycle {cycle} finished; loop: next cycle in {INTERVAL:g}s')
+            self.publish_status(state='running',
+                                message=f'cycle {cycle} done; next cycle in {INTERVAL:g}s (loop)')
+            if self._pause(stop, INTERVAL) == 'stopped':
+                return self._finish('stopped', f'stopped after cycle {cycle}')
+
+    def _run(self, stop, cycle=1):
+        """Dispatch MISSION_ORDER once. Returns (state, message)."""
         run_id = str(int(time.time()))
-        log(f'run {run_id} started')
-        self.publish_status(state='waiting', run_id=run_id, dispatched=[])
+        log(f'run {run_id} started (cycle {cycle})')
+        self.publish_status(state='waiting', run_id=run_id, dispatched=[], cycle=cycle)
         n = len(MISSION_ORDER)
         dispatched, attempts = [], {}
         i, need_workers = 0, True
 
         def stopped():
-            return self._finish(run_id, 'stopped',
-                                f'stopped after {len({d["index"] for d in dispatched})} of {n}')
+            return 'stopped', f'stopped after {len({d["index"] for d in dispatched})} of {n}'
 
         while True:
             # suspended by a node failure: send nothing until system/ready
@@ -251,10 +275,10 @@ class Dispatcher:
             if r == 'stopped':
                 return stopped()
 
-        self._finish(run_id, 'finished', f'all {n} scenarios dispatched')
+        return 'finished', f'all {n} scenarios dispatched' + (f' (cycle {cycle})' if cycle > 1 else '')
 
-    def _finish(self, run_id, state, message):
-        log(f'run {run_id} {state}: {message}')
+    def _finish(self, state, message):
+        log(f'run {self.status.get("run_id")} {state}: {message}')
         self.publish_status(state=state, message=message)
 
 
