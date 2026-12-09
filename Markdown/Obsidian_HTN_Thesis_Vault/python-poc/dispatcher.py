@@ -25,7 +25,7 @@ The dispatcher checks it pair by pair against the rule set (rules.py); the
 first forbidden pair discards the plan. Only if every pair passes does it
 send dispatcher/confirmed, on which the workers start executing. Progress is
 published on dispatcher/rule_check, the rule set (retained) on
-dispatcher/rules. Demo mode: 0.3 s per pair.
+dispatcher/rules. Demo mode: 2 s per pair.
 
 Every run gets a run_id; request ids are "<run_id>-<index>", so they stay
 unique across runs and dispatcher restarts.
@@ -37,7 +37,7 @@ Environment:
                                                 (default: worker-1,worker-2,worker-3)
     WAIT_TIMEOUT        max seconds to wait for the workers  (default: 60)
     DISPATCH_INTERVAL   seconds between input tasks          (default: 10;
-                        22 in demo mode, see protocol.DEMO)
+                        40 in demo mode, see protocol.DEMO)
     AUTO_START          start a run on startup: true/false   (default: false)
     LOOP                repeat runs until stopped: true/false (default: false;
                         can be toggled at runtime with "loop on"/"loop off")

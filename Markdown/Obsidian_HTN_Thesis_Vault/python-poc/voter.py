@@ -20,8 +20,8 @@ which dispatcher and workers resume. It also broadcasts system/ready on
 startup.
 
 Demo mode (system/config): the match is revealed task by task ("checking",
-0.4 s per task) and the verdict is still published only after the last
-task; the restart after a node failure takes 3 s.
+1.5 s per task, hash sets awaited up to 15 s) and the verdict is still published only after the last
+task; the restart after a node failure takes 6 s.
 
 Topics:
     in   input_task      start waiting for a request
@@ -178,7 +178,7 @@ class Voter:
                 'request_id': request_id, 'scenario': scenario, 'source': source,
                 'state': 'waiting', 'expected': EXPECTED, 'received': [],
                 'hash_sets': {}, 'plan_found': {}, 'started': time.time(),
-                'deadline': time.monotonic() + TIMEOUT, 'decided': False,
+                'deadline': time.monotonic() + (DEMO['vote_timeout'] if demo() else TIMEOUT), 'decided': False,
                 'tasks': [], 'confirmed_plan': [], 'reason': None,
                 'history': [],
             }

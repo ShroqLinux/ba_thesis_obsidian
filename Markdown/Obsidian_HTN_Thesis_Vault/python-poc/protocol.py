@@ -56,12 +56,15 @@ CONFIG = {
 
 # Delays used in demo mode (seconds)
 DEMO = {
-    'publish_delay_per_worker': 0.6,   # worker-N publishes its hash set after N * this
-    'check_delay_per_task': 0.4,       # voter: per task compared
-    'voter_restart': 3.0,              # voter restart after a node failure
-    'exec_step': 2.0,                  # per executed plan step
-    'rule_check_delay_per_pair': 0.3,  # dispatcher: per task pair checked
-    'dispatch_interval': 22.0,         # between dispatcher input tasks
+    # Paced so that each phase of a cycle outlasts the monitor's 5 s heartbeat
+    # timer: a fault injected at the start of a phase is detected inside it.
+    #   publish  0-9 s | voting 9-18 s | rule check 18-28 s | execution 28-34 s
+    'publish_delay_per_worker': 3.0,   # worker-N publishes its hash set after N * this
+    'vote_timeout': 15.0,              # voter: wait for all hash sets (covers the stagger)
+    'check_delay_per_task': 1.5,       # voter: per task compared
+    'voter_restart': 6.0,              # voter restart after a node failure
+    'rule_check_delay_per_pair': 2.0,  # dispatcher: per task pair checked
+    'dispatch_interval': 40.0,         # between dispatcher input tasks
 }
 
 

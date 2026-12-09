@@ -34,7 +34,7 @@ confirmed (majority) plan to the dispatcher and waits again
 passed the rule set -- does it execute that plan. Without a confirmation
 nothing is executed; the waiting plan is dropped by the next input task or
 a node failure. Demo mode adds delays:
-worker-N publishes its hash set after N * 0.6 s, every step takes 2 s.
+worker-N publishes its hash set after N * 3 s; execution runs at the normal speed.
     sead/workers/<id>/heartbeat   JSON, QoS 0, every HEARTBEAT_INTERVAL s
     sead/workers/<id>/status      "online" / "offline", retained, QoS 1.
                                   "offline" is also the MQTT last will, so the
@@ -82,7 +82,7 @@ def worker_number():
 
 
 def step_delay():
-    return DEMO['exec_step'] if demo() else STEP_DELAY
+    return STEP_DELAY                  # execution is not slowed down in demo mode
 
 
 def log(msg):
