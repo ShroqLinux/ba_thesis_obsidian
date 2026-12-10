@@ -188,4 +188,7 @@ The node failure is simulated in worker 2 by stopping the publishing of heartbea
 
 \input{figures/heartbeat_failure}
 
+\subsubsection{Test case 2: Contradictory initial state}
+This test case replicates the incorrect or corrupted sensor readings that lead to an initial state in which facts are true at the same time that exclude each other in a real system. In the SEAD scenario, this is the case if both \textit{radar-emitting} and \textit{radar-silent} hold, or if the drone is reported to be \textit{at-base} and \textit{at-area} simultaneously. In contrast to the heartbeat failure, every source remains alive and delivers messages, so the fault cannot be detected by checking the presence of input data alone. The sensor failure is simulated by publishing an initial state that contains both \textit{radar-emitting} and \textit{radar-silent}, while all other facts remain valid. Without a check of the initial state, the dispatcher would distribute this state to to all three worker nodes. The HTN would still produce a plan: since the preconditions of both methods for \textit{find-radar} hold, the planner selects the first applicable method, \textit{m1}, in its fixed order. Because all nodes receive the same input and plan deterministically, they compute identical task plans, and the voter confirms the plan as correct. The fault would pass through the TMR cluster undetected, which is a common mode failure caused by shared input.
+
 % Explain the implementation, tools, and relevant design details.

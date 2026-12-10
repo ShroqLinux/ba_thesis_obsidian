@@ -164,6 +164,17 @@ def _second_radar_state():
     return s
 
 
+def _corrupted_state():
+    """Faulty sensor reading / corrupted data: radar1 is reported as
+    suppressed AND still emitting, and as suppressed although it was never
+    located. In the domain, suppress_radar requires radar_located and sets
+    radar_emitting to False, so no real world produces this state."""
+    s = initial_state('s_corrupted', radar_emitting=True)
+    s.radar_suppressed['radar1'] = True       # contradicts radar_emitting = True
+    s.radar_located['radar1'] = False         # contradicts radar_suppressed = True
+    return s
+
+
 # Each scenario: initial state, optional mission (default MISSION) and
 # optional world events during execution.
 # An event {'after_step': i, 'set': (var, key, value)} changes the real world
@@ -219,6 +230,14 @@ SCENARIOS = {
                        'area_c, which is silent, m2.',
         'state': lambda: _second_radar_state(),
         'mission': [('suppress_enemy_radar', 'uav1', 'radar2')],
+        'events': [],
+    },
+    'corrupted': {
+        'title': 'Corrupted sensor data',
+        'description': 'Inconsistent input: radar1 reported as suppressed and '
+                       'emitting at the same time, and suppressed without ever '
+                       'being located. The HTN does not check consistency.',
+        'state': lambda: _corrupted_state(),
         'events': [],
     },
 }
