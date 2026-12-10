@@ -1,0 +1,73 @@
+% Test case 2: contradictory initial state propagates through the cluster
+% (architectural view; common mode failure caused by shared input)
+% include with \input{figures/test_contradictory_state}
+% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      plane/.style   ={draw, thick, rounded corners=10pt},
+      ctrl/.style    ={draw, thick, rounded corners=4pt, fill=blue!6, align=center,
+                       minimum width=2.3cm, minimum height=1.0cm},
+      data/.style    ={draw, thick, rounded corners=4pt, fill=orange!8, align=center,
+                       minimum width=2.6cm, minimum height=1.0cm},
+      idle/.style    ={draw=black!30, text=black!40, fill=black!3},
+      planelbl/.style={font=\small\bfseries, anchor=north west},
+      fault/.style   ={->, thick, red!80!black},
+      note/.style    ={font=\scriptsize, align=center},
+      warn/.style    ={draw, rounded corners=3pt, fill=red!8, draw=red!60!black,
+                       font=\scriptsize, align=center, inner sep=3pt},
+    ]
+    % ---------------- Control plane ----------------
+    \draw[plane, fill=blue!2] (0,0) rectangle (9.6,2.6);
+    \node[planelbl] at (0.2,2.5) {Control plane};
+    \node[ctrl] (disp) at (1.9,1.05) {Dispatcher};
+    \node[ctrl, idle] (mon) at (4.8,1.05) {Monitor};
+    \node[ctrl] (vot) at (7.7,1.05) {Voter};
+
+    % ---------------- Data plane ----------------
+    \draw[plane, fill=orange!2] (0,-5.4) rectangle (10.8,-1.5);
+    \node[planelbl] at (0.2,-1.6) {Data plane};
+    \foreach \d in {0.24,0.12}
+      \node[data] at (4.8+\d,-3.0+\d) {};
+    \node[data] (plan) at (4.8,-3.0) {Planner nodes};
+    \node[data, dashed] (act) at (9.1,-3.0) {Actor nodes\\{\scriptsize\itshape (black box)}};
+
+    % ---------------- Faulty source and contradictory state ----------------
+    \node[draw, thick, rounded corners=4pt, fill=red!12, draw=red!60!black,
+          align=center, minimum width=2.0cm, minimum height=1.0cm] (src) at (-2.75,1.05)
+      {Sensor\\{\scriptsize\itshape (faulty)}};
+    \node[draw, rounded corners=3pt, fill=white, align=left, font=\scriptsize,
+          inner sep=4pt, anchor=north] (state) at (-2.75,-0.2)
+      {\textbf{initial state}\\[1pt]
+       \textit{drone-ready}\\
+       \textit{at-base}\\
+       \textcolor{red!65!black}{\textit{radar-emitting}}\\
+       \textcolor{red!65!black}{\textit{radar-silent}}};
+    \draw[black!45, densely dotted] (state.north) -- (src.south);
+
+    % ---------------- Propagation of the fault ----------------
+    % 1: sensor -> dispatcher
+    \draw[fault] (src.east) -- node[note, above] {input data} (disp.west);
+    % 2: dispatcher -> planner nodes (no check of the initial state)
+    \draw[fault] (disp.south) -- (1.9,-0.75) -| (4.0,-2.26);
+    \node[note, anchor=south, text=red!80!black] at (2.95,-0.72) {initial state, goal};
+    % 3: planner nodes -> voter
+    \draw[fault] (5.6,-2.26) -- (5.6,-0.75) -| (vot.south);
+    \node[note, anchor=south, text=red!80!black] at (6.65,-0.72) {identical task plans};
+    % 4: confirmed plan -> actor nodes
+    \draw[fault] (disp.north) -- (1.9,3.15) -| (act.north);
+    \node[note, anchor=south, text=red!80!black] at (5.5,3.15) {confirmed task plan};
+
+    % ---------------- Annotations ----------------
+    \node[warn, anchor=north] at (4.8,-3.75)
+      {\textit{find-radar}: \textit{m1} selected on all nodes};
+    \node[warn, anchor=south] at (7.7,1.65) {hashes match:\\plan confirmed};
+    \node[warn, anchor=north] at (9.1,-3.75) {plan executed on\\contradictory state};
+  \end{tikzpicture}
+
+  \caption{Test case 2: a contradictory initial state passes through the TMR
+    cluster undetected (common mode failure caused by shared input).}
+  \label{fig:test-contradictory-state}
+\end{figure}
