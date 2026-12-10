@@ -178,7 +178,13 @@ A software timer will be used in this work, which is sufficient for the purpose 
 
 \section{Proof of Concept}
 
-The proof of concept is implemented entirely in Python. For the worker nodes, the open-source planner GTPyhop \parencite{Nau2021GTPyhopAH} is used. GTPyhop extends HTN with goal-based planning; in this work, only its HTN portion is used, so that each node is defined solely by actions and task methods, in the same way as in previous applications of the planner \parencite{Bansod2022HTNRF}. GTPyhop decomposes tasks in a fixed order and plans them in the sequence in which they will be executed, which preserves the deterministic behavior required for the comparison of results by the voter.
-The remaining components of the architecture, i.e.\ the dispatcher, the voter and the monitor, are implemented in Python as well. A web interface serves as the graphical user interface for the proof of concept.
+The proof of concept is implemented entirely in Python. For the worker nodes, the open-source planner GTPyhop \parencite{Nau2021GTPyhopAH} is used. GTPyhop extends HTN with goal-based planning; in this work, only its HTN portion is used, so that each node is defined solely by actions and task methods, in the same way as in previous applications of the planner \parencite{Bansod2022HTNRF}. GTPyhop decomposes tasks in a fixed order and plans them in the sequence in which they will be executed, which preserves the deterministic behavior required for the comparison of results by the voter. The worker nodes calculate hash sets with SHA-256.
+The remaining components of the architecture, i.e.\ the dispatcher, the voter and the monitor, are implemented in Python as well. A web interface serves as the graphical user interface for the proof of concept. Each component runs in its own Docker container and they exchange messages through an MQTT Broker where each interface is implemented as one topic.
+
+\input{figures/deployment}
+
+A heartbeat period \(T\) of 1s is used for the worker nodes with a timeout period of 5s. The node failure is simulated in worker 2 by stopping the publishing of heartbeat messages which the monitor listens on. The receipt of new tasks is ignored and any pending hash sets aren't published. It still listens on MQTT and receives the restart signal, upon which Docker starts the container again. The monitor publishes a restart signal for this and a broadcast of the node failure. When the restart has completed, the worker node publishes a message that it has recovered again. The rest of functions for hash caculation of pending tasks, publishing verified tasks, etc., are not suspended in the affected node. What matters in a real system is to observe how the system can recover when a failure has been detected, hence the heartbeat messages are stopped to replicate one type of cause of failure.
+
+\input{figures/poc_failure}
 
 % Explain the implementation, tools, and relevant design details.
