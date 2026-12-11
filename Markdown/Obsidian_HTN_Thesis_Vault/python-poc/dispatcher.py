@@ -4,7 +4,11 @@ Dispatcher: publishes the ready SEAD scenarios, one at a time, on the
 
 The dispatcher is a long-running service controlled over MQTT:
 
-    dispatcher/control  in   "start", "stop", "loop on" or "loop off" (e.g. from the web UI)
+    dispatcher/control  in   "start", "stop", "loop on" or "loop off" (e.g. from the web UI),
+                             or "dispatch <scenario> <request_id>": send ONE input
+                             task right away, outside a run and without waiting for
+                             the workers (test cases, see test_cases.py)
+    system/reset        in   full reset: exit (Docker restarts it, no run active)
     dispatcher/status   out  JSON, retained: current state and progress
                              (last will: {"state": "offline"})
 
@@ -58,7 +62,7 @@ from protocol import (TOPIC_INPUT_TASK, TOPIC_HEARTBEAT, TOPIC_DISPATCHER_CONTRO
                       TOPIC_VOTER_EVENTS, TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo,
                       TOPIC_WORKER_PLAN, TOPIC_RULE_CHECK, TOPIC_DISPATCHER_CONFIRMED,
                       TOPIC_RULES,
-                      make_input_task)
+                      make_input_task, TOPIC_RESET, reset_exit)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -241,6 +245,8 @@ class Dispatcher:
             self.loop = command == 'loop on'
             log(f'loop {"enabled" if self.loop else "disabled"}')
             self.publish_status()
+        elif command.startswith('dispatch '):
+            self.dispatch_single(*command.split()[1:3])
         elif command == 'stop':
             if self.thread and self.thread.is_alive():
                 log('stop requested')
@@ -249,6 +255,23 @@ class Dispatcher:
                 log('stop ignored: no active run')
         else:
             log(f'unknown command {command!r}')
+
+    def dispatch_single(self, key, request_id=None):
+        """Send one input task now (test cases): no run, no wait for the workers."""
+        if key not in sead_htn.SCENARIOS:
+            log(f'dispatch ignored: unknown scenario {key!r}')
+            return
+        if self.thread and self.thread.is_alive():
+            log('dispatch ignored: a run is active')
+            return
+        if self.suspended.is_set():
+            log('dispatch ignored: suspended')
+            return
+        request_id = request_id or f'{int(time.time())}-t'
+        msg = make_input_task(request_id, key, 'dispatcher')
+        self.client.publish(TOPIC_INPUT_TASK, json.dumps(msg), qos=1)
+        log(f'input_task {request_id}: {key} (single dispatch) -> {msg["mission"]}')
+        self.publish_status(message=f'sent single input task {key} ({request_id})')
 
     # --- a run ----------------------------------------------------------------
 
@@ -389,12 +412,16 @@ def main():
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}')
         c.publish(TOPIC_RULES, json.dumps(rule_set()), qos=1, retain=True)
         c.subscribe([(TOPIC_WORKER_PLAN, 1), (TOPIC_HEARTBEAT, 0), (TOPIC_DISPATCHER_CONTROL, 1),
+                     (TOPIC_RESET, 1),
                      (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1), (TOPIC_VOTER_EVENTS, 1),
                      (TOPIC_CONFIG, 1)])
         dispatcher.publish_status()
         connected_once.set()
 
     def on_message(c, userdata, msg):
+        if msg.topic == TOPIC_RESET:
+            threading.Thread(target=reset_exit, args=(log,), daemon=True).start()
+            return
         if msg.topic == TOPIC_DISPATCHER_CONTROL:
             command = msg.payload.decode(errors='replace').strip().lower()
             log(f'control: {command}')

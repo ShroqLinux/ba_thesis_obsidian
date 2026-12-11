@@ -36,7 +36,10 @@ Endpoints:
                                   {"action": "loop", "enabled": bool} -> dispatcher/control
     POST /api/config              {"demo": bool} -> system/config
                                   (retained; read by every component)
-    POST /api/test_case           {"case": KEY} -> start a test case (test_cases.py)
+    POST /api/reset               full reset: clear test-case faults, restart every
+                                  component (system/reset), clear UI state + recordings
+    POST /api/test_case           {"case": KEY} -> start a test case (test_cases.py),
+                                  {"case": KEY, "action": "end"} -> end it (clear its fault)
     GET  /api/live                Server-Sent Events: the tracked worker's
                                   plans ("plan") and execution steps ("exec")
     GET  /api/replay/state[?since=VERSION]
@@ -72,7 +75,8 @@ from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
                       TOPIC_VOTER_CONFIRMED,
                       TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG,
                       DEMO, apply_config, TOPIC_RULE_CHECK, TOPIC_RULES,
-                      make_input_task, state_to_dict)
+                      make_input_task, state_to_dict, TOPIC_TEST, TOPIC_MONITOR_STATUS,
+                      TOPIC_RESET, topic_fault)
 from test_cases import TEST_CASES   # noqa: E402
 
 try:
@@ -247,6 +251,8 @@ class UIState:
         elif topic.startswith('sead/'):
             parts = topic.split('/')
             if parts[1] == 'monitor':          # sead/monitor/worker_recovered
+                if not isinstance(data, dict):     # status / restart
+                    return
                 self._worker(data['worker_id'])['monitor'] = 'ok'
                 if parts[2] == 'worker_recovered':
                     self.system_event(self.system['state'],
@@ -268,12 +274,13 @@ class UIState:
     def _test_case(self, topic, data, payload):
         for case in TEST_CASES.values():
             active = self.test['case'] == case.key
-            change = case.observe(topic, data, self.test['phase'] if active else 'idle')
+            change = case.observe(topic, data, self.test if active else {'phase': 'idle'})
             if not change:
                 continue
             phase, message, starts = change
             if starts:
-                self.test = {'case': case.key, 'phase': phase, 'history': []}
+                self.test = {'case': case.key, 'phase': phase, 'history': [],
+                             'request_id': data.get('request_id')}
                 self.system_event(self.system['state'],
                                   f'test case: {case.title} on {case.worker}')
             elif not active:
@@ -397,7 +404,15 @@ class UIState:
         elif len(parts) == 4 and parts[3] == 'status' and data == 'offline':
             comp(parts[2], 'offline: process exited, container restarting', 'fail')
         elif len(parts) == 4 and parts[3] == 'fault' and data in TEST_CASES:
-            comp(parts[2], TEST_CASES[data].node_status or f'test case {data}', 'fail')
+            text, level = TEST_CASES[data].node_status
+            comp(parts[2], text or f'test case {data}', level)
+        elif len(parts) == 4 and parts[3] == 'test' and isinstance(data, dict):
+            comp(parts[2], f'test case: {data.get("message")}',
+                 'ok' if data.get('event') == 'startup_completed' else 'fail'
+                 if data.get('event') != 'corrupted' else 'warn')
+        elif topic == TOPIC_MONITOR_STATUS:
+            comp('monitor', 'restarted: no timers until the first heartbeats' if data == 'online'
+                 else 'offline: restarting', 'info' if data == 'online' else 'fail')
 
     # --- snapshots for the UI ------------------------------------------------------
 
@@ -536,9 +551,9 @@ def _marker_for(topic, data):
         prev = LIVE.dispatcher if isinstance(LIVE.dispatcher, dict) else {}
         if prev.get('run_id') != data['run_id']:
             return 'dispatcher', f'Dispatcher run {data["run_id"]}'
-    parts = topic.split('/')
-    if len(parts) == 4 and parts[3] == 'fault' and data in TEST_CASES:
-        return 'test', f'Test case: {TEST_CASES[data].title} ({parts[2]})'
+    if topic == TOPIC_TEST and isinstance(data, dict) and data.get('case') in TEST_CASES \
+            and data.get('action') == 'start':
+        return 'test', f'Test case: {TEST_CASES[data["case"]].title} ({data.get("worker")})'
     return None
 
 
@@ -597,6 +612,17 @@ def describe(topic, payload):
             return f'voter {d}'
         if topic == TOPIC_RULES:
             return 'dispatcher: rule set published'
+        if topic == TOPIC_TEST:
+            title = TEST_CASES[d['case']].title if d.get('case') in TEST_CASES else d.get('case')
+            return f'web UI: test case {title} {"ended" if d.get("action") == "end" else "started"}'
+        if topic == TOPIC_MONITOR_STATUS:
+            return f'monitor {d}'
+        if topic == 'sead/monitor/restart':
+            return 'web UI → monitor: restart'
+        if topic == 'dispatcher/control':
+            return f'web UI → dispatcher: {d}'
+        if len(parts) == 4 and parts[3] == 'test':
+            return f'{parts[2]} (test case): {d["message"]}'
         if parts[:2] == ['sead', 'monitor']:
             return f'monitor: {d["worker_id"]} {parts[2].replace("worker_", "")}'
         if len(parts) == 4 and parts[3] == 'execution':
@@ -607,6 +633,8 @@ def describe(topic, payload):
         if len(parts) == 4 and parts[3] == 'status':
             return f'{parts[2]}: {d}'
         if len(parts) == 4 and parts[3] == 'fault':
+            if not d:
+                return f'web UI → {parts[2]}: test-case fault cleared'
             title = TEST_CASES[d].title if d in TEST_CASES else d
             return f'web UI → {parts[2]}: test case {title}'
     except (KeyError, TypeError, IndexError, AttributeError):
@@ -643,14 +671,17 @@ class Stager:
         off, items = JOURNAL['offset'], JOURNAL['items']
         for i in range(max(self.pos, off), off + len(items)):
             ts, topic, payload = items[i - off]
-            if topic not in STAGE_TOPICS:
+            notice = topic.startswith('sead/workers/') and topic.endswith('/test')
+            if topic not in STAGE_TOPICS and not notice:
                 continue
             d = _parse(payload)
             if not isinstance(d, dict):
                 continue
             rid = d.get('request_id')
             label = None
-            if topic == TOPIC_INPUT_TASK:
+            if notice:
+                label = f'test case: {d.get("worker_id")}: {d.get("message")}'
+            elif topic == TOPIC_INPUT_TASK:
                 who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
                 label = f'1/5 {who} sent the input task to the workers: {d.get("title")} ({rid})'
             elif topic == TOPIC_PLAN_RESULT:
@@ -689,6 +720,12 @@ class Replay:
         self.step = 0
         self.applied = None        # absolute journal index applied up to (inclusive)
         self.version = 0
+
+    def reset(self):
+        """System reset: the recordings are gone."""
+        with self.lock:
+            self.marker, self.state, self.step, self.applied = None, None, 0, None
+            self.version += 1
 
     def _steps(self):
         """Stops of the open recording, [(journal index, label)] (see Stager):
@@ -795,6 +832,42 @@ def run_locally(task):
 LOCAL_EXEC = {'cancel': threading.Event()}
 
 
+SUBSCRIPTIONS = [('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
+                 ('sead/workers/+/fault', 1), ('sead/workers/+/test', 1),
+                 (TOPIC_TEST, 1), ('dispatcher/control', 1),
+                 ('sead/monitor/+', 1), ('dispatcher/status', 1),
+                 (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
+                 (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
+                 (TOPIC_VOTER_ONLINE, 1), (TOPIC_VOTER_CONFIRMED, 1),
+                 (TOPIC_NODE_FAILURE, 1),
+                 (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
+                 ('worker_plan', 1), ('dispatcher/confirmed', 1),
+                 (TOPIC_RULES, 1)]
+
+
+def reset_system():
+    """Reset button: clear every test-case fault (retained), restart every
+    component (system/reset: each exits, Docker restarts it with empty
+    state), clear the UI state and the replay recordings, and re-read the
+    retained messages (demo mode setting, rule set, statuses)."""
+    global LIVE
+    with LOCK:
+        workers = sorted(set(DIAGRAM_WORKERS) | set(LIVE.workers))
+    for w in workers:
+        MQTT_CLIENT.publish(topic_fault(w), '', qos=1, retain=True)
+    MQTT_CLIENT.publish(TOPIC_RESET, json.dumps({'by': 'web', 'ts': time.time()}), qos=1)
+    with LOCK:
+        LIVE = UIState(live=True)
+        JOURNAL['offset'] += len(JOURNAL['items'])
+        JOURNAL['items'].clear()
+        MARKERS.clear()
+        LIVE.system_event('ready', 'system reset: all components restarted, state cleared')
+    REPLAY.reset()
+    broadcast('reset', {})
+    MQTT_CLIENT.subscribe(SUBSCRIPTIONS)        # retained messages are sent again
+    return workers
+
+
 def start_mqtt():
     host = os.environ.get('MQTT_HOST')
     if not host or mqtt is None:
@@ -806,16 +879,7 @@ def start_mqtt():
 
     def on_connect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = not reason_code.is_failure
-        c.subscribe([('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
-                     ('sead/workers/+/fault', 1),
-                     ('sead/monitor/+', 1), ('dispatcher/status', 1),
-                     (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
-                     (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
-                     (TOPIC_VOTER_ONLINE, 1), (TOPIC_VOTER_CONFIRMED, 1),
-                     (TOPIC_NODE_FAILURE, 1),
-                     (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
-                     ('worker_plan', 1), ('dispatcher/confirmed', 1),
-                     (TOPIC_RULES, 1)])
+        c.subscribe(SUBSCRIPTIONS)
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = False
@@ -937,7 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
             MQTT_CLIENT.publish(TOPIC_CONFIG, json.dumps(new), qos=1, retain=True)
             return self._json({'ok': True, 'config': new})
         if url.path == '/api/test_case':
-            return self._test_case(body.get('case'))
+            return self._test_case(body.get('case'), body.get('action', 'start'))
+        if url.path == '/api/reset':
+            return self._json({'ok': True, 'restarted': reset_system()})
         if url.path != '/api/dispatcher':
             return self._json({'error': 'not found'}, 404)
         action = body.get('action')
@@ -947,18 +1013,45 @@ class Handler(BaseHTTPRequestHandler):
         MQTT_CLIENT.publish('dispatcher/control', command, qos=1)
         self._json({'ok': True, 'command': command})
 
-    def _test_case(self, key):
+    def _test_case(self, key, action):
         case = TEST_CASES.get(key)
         if case is None:
             return self._json({'error': f'unknown test case {key!r}'}, 400)
+        request_id = None
         with LOCK:
-            if case.worker not in LIVE.workers:
-                return self._json({'error': f'target {case.worker} not seen yet'}, 409)
-            if LIVE.tests_snapshot([])['busy']:
-                return self._json({'error': 'a test case is still running'}, 409)
-        for topic, payload in case.commands():
-            MQTT_CLIENT.publish(topic, payload, qos=1)
-        self._json({'ok': True, 'case': key, 'worker': case.worker})
+            run = LIVE.test
+            if action == 'end':
+                if run['case'] != key or run['phase'] not in case.end_phases:
+                    return self._json({'error': f'{case.title} is not running'}, 409)
+                commands = case.end_commands()
+            elif action == 'start':
+                if case.worker not in LIVE.workers:
+                    return self._json({'error': f'target {case.worker} not seen yet'}, 409)
+                if LIVE.tests_snapshot([])['busy']:
+                    return self._json({'error': 'a test case is still running'}, 409)
+                disp = LIVE.dispatcher if isinstance(LIVE.dispatcher, dict) else {}
+                if case.needs_idle_dispatcher and disp.get('state') in ('waiting', 'running',
+                                                                         'suspended'):
+                    return self._json({'error': 'stop the dispatcher run first: this test '
+                                                'case has the dispatcher send its own input'}, 409)
+                if case.needs_idle_dispatcher and disp.get('state') in (None, 'offline'):
+                    return self._json({'error': 'the dispatcher is not running'}, 409)
+                request_id = f'{int(time.time())}-{key[:4]}'
+                commands = case.commands(request_id)
+            else:
+                return self._json({'error': 'action must be "start" or "end"'}, 400)
+        MQTT_CLIENT.publish(TOPIC_TEST, json.dumps({
+            'case': key, 'action': action, 'worker': case.worker, 'request_id': request_id,
+            'ts': time.time()}), qos=1)
+
+        def publish_all():
+            t0 = time.monotonic()
+            for c in sorted(commands, key=lambda c: c['after']):
+                time.sleep(max(0.0, t0 + c['after'] - time.monotonic()))
+                MQTT_CLIENT.publish(c['topic'], c['payload'], qos=1, retain=c['retain'])
+        threading.Thread(target=publish_all, daemon=True).start()
+        self._json({'ok': True, 'case': key, 'action': action, 'worker': case.worker,
+                    'request_id': request_id})
 
     def _replay(self, body):
         action = body.get('action')

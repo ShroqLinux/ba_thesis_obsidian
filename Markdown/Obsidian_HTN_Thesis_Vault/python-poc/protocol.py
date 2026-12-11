@@ -82,14 +82,40 @@ def demo():
     return CONFIG['demo']
 
 
+def reset_exit(log):
+    """system/reset: exit; Docker (restart: unless-stopped) restarts the
+    process with empty state."""
+    import os
+    log('system reset: exiting, Docker restarts this component with empty state')
+    time.sleep(0.2)                  # let the log line flush
+    os._exit(1)
+
+
 def topic_restart(worker_id):
     """monitor -> one worker: restart yourself"""
     return f'sead/workers/{worker_id}/restart'
 
 
 def topic_fault(worker_id):
-    """web UI -> one worker: start a test case (see test_cases.py)"""
+    """web UI -> one worker: fault of a test case (see test_cases.py), e.g.
+    "heartbeat_failure". Retained for faults that must survive a restart of
+    the worker ("restart_failure", "init_failure"); an empty retained
+    message clears the fault."""
     return f'sead/workers/{worker_id}/fault'
+
+
+def topic_test_notice(worker_id):
+    """one worker -> web UI: what a test-case fault did in the worker (JSON
+    {"event", "message", ...}); for the test case panel only, not read by
+    any other component"""
+    return f'sead/workers/{worker_id}/test'
+
+
+TOPIC_RESET = 'system/reset'                # web UI -> all: full reset; every component
+                                            # exits and Docker restarts it with empty state
+TOPIC_TEST = 'test/case'                    # web UI: a test case started / ended (JSON)
+TOPIC_MONITOR_RESTART = 'sead/monitor/restart'   # web UI -> monitor: restart (test cases)
+TOPIC_MONITOR_STATUS = 'sead/monitor/status'     # "online" / "offline", retained
 TOPIC_DISPATCHER_CONTROL = 'dispatcher/control'   # "start" / "stop"
 TOPIC_DISPATCHER_STATUS = 'dispatcher/status'     # JSON, retained
 

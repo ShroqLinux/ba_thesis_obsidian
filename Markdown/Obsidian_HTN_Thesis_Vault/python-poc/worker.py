@@ -16,10 +16,19 @@ Topics (WORKER_ID defaults to the container hostname):
     system/node_failure           subscribed: suspend -- reset, cancel the
                                   current plan execution, ignore input tasks
     system/ready                  subscribed: resume (voter has restarted)
+    system/reset                  subscribed: full reset -> exit (Docker restarts it)
     sead/workers/<id>/restart     subscribed: restart this worker (the
                                   process exits; Docker restarts the container)
-    sead/workers/<id>/fault       subscribed: test cases (test_cases.py);
-                                  "heartbeat_failure" stops heartbeats and planning
+    sead/workers/<id>/fault       subscribed: test cases (test_cases.py):
+                                  "heartbeat_failure"       stop heartbeats and planning
+                                  "corrupted_transmission"  alter one hash of the next
+                                                            hash set on its way out
+                                  "restart_failure"         (retained) as heartbeat_failure;
+                                                            every later start-up aborts
+                                  "init_failure"            (retained) restart; the
+                                                            start-up never completes
+                                  ""                        (retained) clear the fault
+    sead/workers/<id>/test        JSON: what a test-case fault did (web UI only)
     voter/confirmed               subscribed: the voter's confirmation of a
                                   plan -> send it to the dispatcher
     worker_plan                   JSON, QoS 1: the confirmed plan, to the
@@ -40,14 +49,19 @@ worker-N publishes its hash set after N * 3 s; execution runs at the normal spee
                                   "offline" is also the MQTT last will, so the
                                   broker publishes it if the worker dies.
 
+Start-up: connect, then wait STARTUP_WAIT s for a retained fault (test
+cases) before going online (status "online", heartbeats, planning).
+
 Environment:
     MQTT_HOST           broker host            (default: localhost)
     MQTT_PORT           broker port            (default: 1883)
     WORKER_ID           worker id              (default: hostname)
     HEARTBEAT_INTERVAL  seconds between beats  (default: 1.0)
     EXEC_STEP_DELAY     seconds per executed plan step (default: 1.0)
+    STARTUP_WAIT        seconds the start-up waits for a retained fault (default: 1.0)
 """
 
+import copy
 import json
 import os
 import signal
@@ -62,7 +76,8 @@ from sead_htn import gtpyhop
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY, TOPIC_VOTER_CONFIRMED, TOPIC_WORKER_PLAN,
                       TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO,
-                      apply_config, demo, topic_restart, topic_fault)
+                      apply_config, demo, topic_restart, topic_fault, topic_test_notice,
+                      TOPIC_RESET, reset_exit)
 from planner import plan_request, execute_plan
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
@@ -70,6 +85,7 @@ MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
 WORKER_ID = os.environ.get('WORKER_ID') or socket.gethostname()
 INTERVAL = float(os.environ.get('HEARTBEAT_INTERVAL', '1.0'))
 STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))
+STARTUP_WAIT = float(os.environ.get('STARTUP_WAIT', '1.0'))
 
 TOPIC_HEARTBEAT = f'sead/workers/{WORKER_ID}/heartbeat'
 TOPIC_STATUS = f'sead/workers/{WORKER_ID}/status'
@@ -148,7 +164,11 @@ def main():
     client.will_set(TOPIC_STATUS, 'offline', qos=1, retain=True)
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     executor = Executor(client)
-    mode = {'suspended': False, 'hung': False}
+    mode = {'suspended': False, 'hung': False,
+            'started': False,          # start-up completed (online, heartbeats, planning)
+            'startup_fault': None,     # retained fault seen during start-up
+            'corrupt_next': False}     # test case: corrupt the next hash set
+    startup_changed = threading.Event()
     # the one request whose plan waits for the voter's confirmation
     gate = {'pending': None, 'gen': 0}     # gen: bumped by every new task / suspension
     gate_lock = threading.Lock()
@@ -158,11 +178,30 @@ def main():
             log(f'connect failed: {reason_code}')
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}')
-        c.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
+        if mode['started']:                # reconnect; at start-up: after the fault check
+            c.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
         c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1),
                      (topic_restart(WORKER_ID), 1), (topic_fault(WORKER_ID), 1),
                      (TOPIC_VOTER_CONFIRMED, 1), (TOPIC_DISPATCHER_CONFIRMED, 1),
-                     (TOPIC_CONFIG, 1)])
+                     (TOPIC_CONFIG, 1), (TOPIC_RESET, 1)])
+
+    def notice(event, message, **fields):
+        """Tell the web UI what a test-case fault did (not read by other components)."""
+        return client.publish(topic_test_notice(WORKER_ID), json.dumps(
+            dict(fields, worker_id=WORKER_ID, event=event, message=message, ts=time.time())), qos=1)
+
+    def corrupt(result):
+        """Test case "corrupted transmission": the plan is correct, but one
+        hash of the hash set is altered on its way to the voter."""
+        result = copy.deepcopy(result)
+        h = result['hashes'][len(result['hashes']) // 2]
+        original = h['hash']
+        h['hash'] = ('0' if original[0] != '0' else '1') + original[1:]
+        log(f'TEST CASE: hash of {h["task_id"]} {h["name"]} corrupted in transmission')
+        notice('corrupted', f'hash of {h["task_id"]} {h["name"]} altered in transmission '
+               f'({original[:8]}… → {h["hash"][:8]}…)', request_id=result['request_id'],
+               task_id=h['task_id'], original=original, corrupted=h['hash'])
+        return result
 
     def publish_result(task, result, gen):
         """Publish the hash set (after the demo delay, if on), then wait for
@@ -174,7 +213,11 @@ def main():
                 return                     # superseded or suspended meanwhile
             # register before publishing: no race with the voter's confirmation
             gate['pending'] = {'rid': task['request_id'], 'task': task, 'stage': 'voter'}
-        client.publish(TOPIC_PLAN_RESULT, json.dumps(result), qos=1)
+        sent = result
+        if mode['corrupt_next'] and result['hashes']:
+            mode['corrupt_next'] = False
+            sent = corrupt(result)
+        client.publish(TOPIC_PLAN_RESULT, json.dumps(sent), qos=1)
         status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
         log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
             f'in {result["planning_ms"]:.2f} ms' + (' (demo delay)' if demo() else ''))
@@ -212,6 +255,9 @@ def main():
                                       # Docker (restart: unless-stopped) restarts us
 
     def on_message(c, userdata, msg):
+        if msg.topic == TOPIC_RESET:
+            threading.Thread(target=reset_exit, args=(log,), daemon=True).start()
+            return
         if msg.topic == TOPIC_CONFIG:
             apply_config(msg.payload)
             log(f'config: {CONFIG}')
@@ -231,10 +277,22 @@ def main():
             return
         if msg.topic == topic_fault(WORKER_ID):
             fault = msg.payload.decode(errors='replace').strip()
-            if fault == 'heartbeat_failure':
+            if msg.retain or not mode['started']:   # retained: set before this start-up
+                mode['startup_fault'] = fault or None
+                startup_changed.set()
+                return
+            if fault in ('heartbeat_failure', 'restart_failure'):
                 mode['hung'] = True
-                log('TEST CASE: heartbeat failure (no more heartbeats or planning)')
+                log(f'TEST CASE: {fault} (no more heartbeats or planning)')
+            elif fault == 'corrupted_transmission':
+                mode['corrupt_next'] = True
+                log('TEST CASE: the next hash set is corrupted in transmission')
+            elif fault == 'init_failure':
+                log('TEST CASE: init failure: restarting into a start-up that never completes')
+                threading.Thread(target=restart, daemon=True).start()
             return
+        if not mode['started']:
+            return                         # start-up not completed: ignore everything else
         if msg.topic == TOPIC_NODE_FAILURE:
             node = json.loads(msg.payload).get('node', '?')
             mode['suspended'] = True
@@ -284,6 +342,28 @@ def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())   # docker stop
     signal.signal(signal.SIGINT, lambda *_: stop.set())    # Ctrl+C
+
+    # --- start-up: a retained test-case fault decides how it ends ----------------
+    deadline = time.monotonic() + 30
+    while not client.is_connected() and time.monotonic() < deadline and not stop.is_set():
+        stop.wait(0.1)
+    stop.wait(STARTUP_WAIT)                # retained fault, if any, arrives on subscribe
+    if mode['startup_fault'] == 'restart_failure':
+        log('TEST CASE: restart failure: start-up aborted before going online')
+        notice('startup_aborted', 'start-up aborted before the first heartbeat: '
+               'container exits, Docker restarts it').wait_for_publish(2)
+        client.disconnect()
+        os._exit(1)
+    if mode['startup_fault'] == 'init_failure':
+        log('TEST CASE: init failure: start-up hangs (no status, no heartbeat)')
+        notice('startup_hung', 'start-up hangs: no heartbeat is ever sent')
+        while mode['startup_fault'] == 'init_failure' and not stop.is_set():
+            startup_changed.wait(0.5)
+            startup_changed.clear()
+        log('init failure cleared: completing the start-up')
+        notice('startup_completed', 'fault cleared: start-up completed')
+    mode['started'] = True
+    client.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
 
     started = time.time()
     seq = 0

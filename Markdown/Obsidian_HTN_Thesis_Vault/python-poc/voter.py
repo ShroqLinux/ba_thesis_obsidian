@@ -27,6 +27,7 @@ Topics:
     in   input_task      start waiting for a request
     in   plan_result     hash sets from the workers
     in   system/node_failure   suspend, discard hash sets, restart
+    in   system/reset    full reset: exit (Docker restarts it)
     out  system/ready    JSON, QoS 1: voter (re)started, all components resume
     out  voter/events    JSON, QoS 1: the request's voter state after every
                          change (waiting -> receiving -> confirmed | rejected
@@ -56,7 +57,7 @@ import paho.mqtt.client as mqtt
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
                       TOPIC_VOTER_ONLINE, TOPIC_VOTER_CONFIRMED, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY,
-                      TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo)
+                      TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo, TOPIC_RESET, reset_exit)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -300,11 +301,15 @@ def main():
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}; expecting {", ".join(EXPECTED)}, '
             f'timeout {TIMEOUT:g}s')
         c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_PLAN_RESULT, 1), (TOPIC_NODE_FAILURE, 1),
+                     (TOPIC_RESET, 1),
                      (TOPIC_CONFIG, 1)])
         c.publish(TOPIC_VOTER_ONLINE, 'online', qos=1, retain=True)
         voter.ready('voter started')
 
     def on_message(c, userdata, msg):
+        if msg.topic == TOPIC_RESET:
+            threading.Thread(target=reset_exit, args=(log,), daemon=True).start()
+            return
         try:
             data = json.loads(msg.payload)
             if msg.topic == TOPIC_CONFIG:

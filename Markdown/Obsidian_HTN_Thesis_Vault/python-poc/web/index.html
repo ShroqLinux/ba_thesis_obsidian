@@ -122,6 +122,9 @@
             white-space:pre-wrap; color:var(--muted); }
   #sysLog .latest { color:var(--text); }
   section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
+  #resetBtn { font:inherit; font-size:12px; padding:3px 10px; border:1px solid var(--fail); border-radius:4px;
+              color:var(--fail); background:#fff; cursor:pointer; }
+  #resetBtn:disabled { opacity:.4; cursor:default; }
   .tcase { border:1px solid var(--line); border-radius:5px; padding:8px; margin-bottom:6px; }
   .tcase.active { border-color:var(--chosen); background:#f8faff; }
   .tcase-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
@@ -129,6 +132,7 @@
   .tcase p { margin:4px 0 0; color:var(--muted); font-size:11px; }
   .tcase button { font:inherit; font-size:12px; padding:3px 10px; border:0; border-radius:4px; color:#fff;
                   background:var(--fail); cursor:pointer; }
+  .tcase button.end { background:#666; margin-right:4px; }
   .tcase button:disabled { opacity:.4; cursor:default; }
   #testPhase { font-weight:600; font-size:12px; margin:8px 0 4px; }
   #testLog { font:11px ui-monospace, monospace; margin-top:6px; white-space:pre-wrap; }
@@ -165,6 +169,7 @@
     <a id="sysLink" href="/system" target="_blank" title="live architecture diagram">system diagram ↗</a>
     <a id="replayLink" href="/replay" target="_blank" title="step through recorded runs">replay ↗</a>
     <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
+    <button id="resetBtn" class="live-only" title="clear test-case faults, restart every component with empty state, clear the UI state and the replay recordings">reset system</button>
     <label class="live-only" title="slow motion: staggered hash sets, task-by-task voting and rule check, slower restart">
       <input type="checkbox" id="cfgDemo"> demo mode</label>
   </div>
@@ -521,11 +526,12 @@ function renderTests(d) {
     $('testList').innerHTML = t.cases.map(c => `
       <div class="tcase" data-case="${c.key}">
         <div class="tcase-head"><b>${esc(c.title)} <small>· ${esc(c.worker)}</small></b>
-          <button class="live-only" data-case="${c.key}">Run</button></div>
+          <span>${c.can_end ? `<button class="live-only end" data-case="${c.key}" data-action="end">End</button>` : ''}
+          <button class="live-only run" data-case="${c.key}" data-action="start">Run</button></span></div>
         <p>${esc(c.description)}</p>
       </div>`).join('');
     document.querySelectorAll('#testList button').forEach(b => b.onclick = () => {
-      b.disabled = true; runTest(b.dataset.case);
+      b.disabled = true; runTest(b.dataset.case, b.dataset.action);
     });
   }
   document.querySelectorAll('#testList .tcase').forEach(el => {
@@ -533,7 +539,10 @@ function renderTests(d) {
     const w = d.workers.find(x => x.id === c.worker);
     const alive = w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
     el.classList.toggle('active', !!run && run.case === c.key);
-    el.querySelector('button').disabled = REPLAY || !d.mqtt.connected || t.busy || !alive;
+    el.querySelector('button.run').disabled = REPLAY || !d.mqtt.connected || t.busy || !alive;
+    const end = el.querySelector('button.end');
+    if (end) end.disabled = REPLAY || !d.mqtt.connected || !run || run.case !== c.key
+                            || !c.end_phases.includes(run.phase);
   });
   $('testSection').classList.toggle('suspended', t.busy);
   if (!run) { $('testPhase').textContent = ''; $('testMeter').innerHTML = ''; $('testLog').textContent = ''; return; }
@@ -545,9 +554,9 @@ function renderTests(d) {
   $('testLog').textContent = run.history.map(h => `+${(h.ts - t0).toFixed(1).padStart(5)} s  ${h.message}`).join('\n');
 }
 
-async function runTest(key) {
+async function runTest(key, action) {
   const r = await fetch('/api/test_case', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                           body: JSON.stringify({case: key})});
+                                           body: JSON.stringify({case: key, action: action || 'start'})});
   if (!r.ok) alert((await r.json()).error);
 }
 
@@ -556,6 +565,17 @@ function renderConfig(cfg) {
   document.body.classList.toggle('demo', !!cfg.demo);
   if (document.activeElement !== $('cfgDemo')) $('cfgDemo').checked = !!cfg.demo;
 }
+
+async function resetSystem() {
+  if (!confirm('Reset the whole system?\n\nClears all test-case faults, restarts every component ' +
+               '(workers, voter, monitor, dispatcher) with empty state and deletes the replay recordings. ' +
+               'Demo mode is kept.')) return;
+  $('resetBtn').disabled = true;
+  const r = await fetch('/api/reset', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  if (!r.ok) { alert((await r.json()).error); $('resetBtn').disabled = false; return; }
+  setTimeout(() => location.reload(), 1500);
+}
+if (!REPLAY) $('resetBtn').onclick = resetSystem;
 
 async function setConfig(changes) {
   const r = await fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},

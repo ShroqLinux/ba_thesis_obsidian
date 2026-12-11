@@ -15,6 +15,11 @@ Topics:
     out  sead/workers/<id>/restart     JSON, QoS 1, to the failed worker
     out  system/node_failure           JSON, QoS 1, broadcast on timer expiry
     out  sead/monitor/worker_recovered JSON, QoS 1, on first heartbeat after failure
+    out  sead/monitor/status           "online" / "offline", retained (offline = last will)
+    in   system/reset                  full reset: exit (Docker restarts it)
+    in   sead/monitor/restart          restart the monitor (test case "unsuccessful
+                                       node initialization"): the process exits and
+                                       Docker restarts it with no timers
 
 Environment:
     MQTT_HOST        broker host                  (default: localhost)
@@ -30,7 +35,8 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from protocol import TOPIC_NODE_FAILURE, topic_restart
+from protocol import (TOPIC_NODE_FAILURE, TOPIC_MONITOR_RESTART, TOPIC_MONITOR_STATUS,
+                      TOPIC_RESET, reset_exit, topic_restart)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -96,6 +102,7 @@ class Monitor:
 
 def main():
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id='sead-monitor')
+    client.will_set(TOPIC_MONITOR_STATUS, 'offline', qos=1, retain=True)
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     monitor = Monitor(client)
 
@@ -104,9 +111,16 @@ def main():
             log(f'connect failed: {reason_code}')
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}, timeout {TIMEOUT}s')
-        c.subscribe(TOPIC_HEARTBEAT, qos=0)
+        c.subscribe([(TOPIC_HEARTBEAT, 0), (TOPIC_MONITOR_RESTART, 1), (TOPIC_RESET, 1)])
+        c.publish(TOPIC_MONITOR_STATUS, 'online', qos=1, retain=True)
 
     def on_message(c, userdata, msg):
+        if msg.topic == TOPIC_RESET:
+            reset_exit(log)
+        if msg.topic == TOPIC_MONITOR_RESTART:
+            log('restart requested: exiting (Docker restarts the monitor, all timers are lost)')
+            time.sleep(0.2)
+            os._exit(1)
         worker_id = msg.topic.split('/')[2]
         try:
             beat = json.loads(msg.payload)

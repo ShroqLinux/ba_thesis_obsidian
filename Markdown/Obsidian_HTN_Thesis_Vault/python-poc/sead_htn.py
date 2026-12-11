@@ -175,6 +175,16 @@ def _corrupted_state():
     return s
 
 
+def _contradictory_state():
+    """Test case "contradictory initial state": the sensors report radar1 as
+    emitting AND as silent. The domain derives "silent" from radar_emitting
+    (m2: not radar_emitting), so the extra report radar_silent is carried in
+    the input but no method reads it; m1 is applicable and is chosen first."""
+    s = initial_state('s_contradictory', radar_emitting=True)
+    s.radar_silent = {'radar1': True}         # contradicts radar_emitting = True
+    return s
+
+
 # Each scenario: initial state, optional mission (default MISSION) and
 # optional world events during execution.
 # An event {'after_step': i, 'set': (var, key, value)} changes the real world
@@ -238,6 +248,13 @@ SCENARIOS = {
                        'emitting at the same time, and suppressed without ever '
                        'being located. The HTN does not check consistency.',
         'state': lambda: _corrupted_state(),
+        'events': [],
+    },
+    'contradictory': {
+        'title': 'Contradictory initial state',
+        'description': 'Faulty sensors: radar1 reported as emitting and as silent '
+                       'at the same time. No consistency check: m1 is selected.',
+        'state': lambda: _contradictory_state(),
         'events': [],
     },
 }
