@@ -30,67 +30,95 @@ gtpyhop.Domain(domain_name)
 
 
 ###############################################################################
-# State
+# State (facts of tab:htn-operators in the thesis)
 #
-#   drone_ready[d]       bool   drone is fuelled, armed and healthy
-#   loc[d]               str    current location of the drone
-#   radar_emitting[r]    bool   radar is actively emitting
-#   radar_located[r]     bool   drone has a fix on the radar's position
-#   radar_suppressed[r]  bool   radar has been suppressed
-#   result_checked[r]    bool   battle damage assessment has been performed
+#   drone_ready[d]       drone is fuelled, armed and healthy (precondition of m0)
+#   at_base[d]           drone is at its base
+#   at_area[d]           drone is in the target area
+#   radar_emitting[r]    radar is actively emitting
+#   radar_silent[r]      radar is silent
+#   radar_located[r]     drone has a fix on the radar's position
+#   radar_suppressed[r]  radar has been suppressed
+#   result_checked[r]    battle damage assessment has been performed
+#
+# All facts are independent booleans, as in the operator table: nothing in
+# the domain forbids e.g. radar_emitting and radar_silent being true together.
+# radar_area[r] (static, area where the radar is suspected) is no fact of the
+# table: it is only read by m0 to fill in the area argument of fly_to_area.
 
 def initial_state(name, radar_emitting, drone_ready=True):
+    """uav1 at its base, radar1 in area_a, emitting or silent."""
+    return scenario_state(name, {'uav1': drone_ready},
+                          {'radar1': ('area_a', radar_emitting)})
+
+
+def scenario_state(name, drones, radars):
+    """Drones {drone: ready}, all at their base; radars {radar: (area,
+    emitting)}, silent = not emitting, not located, suppressed or checked."""
     s = gtpyhop.State(name)
-    s.drone_ready = {'uav1': drone_ready}
-    s.loc = {'uav1': 'base'}
-    s.radar_area = {'radar1': 'area_a'}       # where the radar is suspected
-    s.radar_emitting = {'radar1': radar_emitting}
-    s.radar_located = {'radar1': False}
-    s.radar_suppressed = {'radar1': False}
-    s.result_checked = {'radar1': False}
+    s.drone_ready = dict(drones)
+    s.at_base = {d: True for d in drones}
+    s.at_area = {d: False for d in drones}
+    s.radar_area = {r: a for r, (a, _) in radars.items()}
+    s.radar_emitting = {r: e for r, (_, e) in radars.items()}
+    s.radar_silent = {r: not e for r, (_, e) in radars.items()}
+    s.radar_located = {r: False for r in radars}
+    s.radar_suppressed = {r: False for r in radars}
+    s.result_checked = {r: False for r in radars}
     return s
 
 
 ###############################################################################
-# Primitive tasks (actions)
-# Each returns the updated state if its preconditions hold, otherwise None.
+# Primitive tasks (actions), exactly as tab:htn-operators:
+#
+#   operator          precondition     effects
+#   fly-to-area       at-base          +at-area, -at-base
+#   act-as-decoy      at-area          +radar-emitting, -radar-silent
+#   listen-passively  radar-emitting   +radar-located
+#   suppress-radar    radar-located    +radar-suppressed
+#   check-result      at-area          +result-checked
+#   return-to-base    at-area          +at-base, -at-area
+#
+# Each returns the updated state if its precondition holds, otherwise None.
 
 def fly_to_area(state, d, area):
-    if state.drone_ready[d] and state.loc[d] != area:
-        state.loc[d] = area
-        return state
-
-
-def listen_passively(state, d, r):
-    # Passive ESM sensing only works if the radar is emitting.
-    if state.loc[d] == state.radar_area[r] and state.radar_emitting[r]:
-        state.radar_located[r] = True
+    if state.at_base[d]:
+        state.at_area[d] = True
+        state.at_base[d] = False
         return state
 
 
 def act_as_decoy(state, d, r):
     # The drone mimics a high-value target to provoke the radar into emitting.
-    if state.loc[d] == state.radar_area[r] and not state.radar_emitting[r]:
+    if state.at_area[d]:
         state.radar_emitting[r] = True
+        state.radar_silent[r] = False
+        return state
+
+
+def listen_passively(state, d, r):
+    # Passive ESM sensing only works if the radar is emitting.
+    if state.radar_emitting[r]:
+        state.radar_located[r] = True
         return state
 
 
 def suppress_radar(state, d, r):
-    if state.loc[d] == state.radar_area[r] and state.radar_located[r]:
+    if state.radar_located[r]:
         state.radar_suppressed[r] = True
-        state.radar_emitting[r] = False
         return state
 
 
 def check_result(state, d, r):
-    if state.loc[d] == state.radar_area[r]:
+    if state.at_area[d]:
         state.result_checked[r] = True
         return state
 
 
 def return_to_base(state, d):
-    if state.loc[d] != 'base':
-        state.loc[d] = 'base'
+    if state.at_area[d]:
+        state.at_base[d] = True
+        state.at_area[d] = False
         return state
 
 
@@ -128,7 +156,7 @@ def m1_passive_search(state, d, r):
 
 def m2_decoy_search(state, d, r):
     """pre: radar silent"""
-    if not state.radar_emitting[r]:
+    if state.radar_silent[r]:
         return [('act_as_decoy', d, r),
                 ('listen_passively', d, r)]
 
@@ -141,21 +169,9 @@ gtpyhop.declare_task_methods('find_radar', m1_passive_search, m2_decoy_search)
 
 MISSION = [('suppress_enemy_radar', 'uav1', 'radar1')]
 
-def scenario_state(name, drones, radars):
-    """State with the same variables as initial_state(), but for arbitrary
-    drones {drone: ready} and radars {radar: (area, emitting)}."""
-    s = gtpyhop.State(name)
-    s.drone_ready = dict(drones)
-    s.loc = {d: 'base' for d in drones}
-    s.radar_area = {r: a for r, (a, _) in radars.items()}
-    s.radar_emitting = {r: e for r, (_, e) in radars.items()}
-    s.radar_located = {r: False for r in radars}
-    s.radar_suppressed = {r: False for r in radars}
-    s.result_checked = {r: False for r in radars}
-    return s
-
 
 def _second_radar_state():
+    """radar1 was suppressed by an earlier sortie (and is silent now)."""
     s = scenario_state('s_second_radar', {'uav1': True},
                        {'radar1': ('area_a', False), 'radar2': ('area_c', False)})
     s.radar_located['radar1'] = True
@@ -166,22 +182,21 @@ def _second_radar_state():
 
 def _corrupted_state():
     """Faulty sensor reading / corrupted data: radar1 is reported as
-    suppressed AND still emitting, and as suppressed although it was never
-    located. In the domain, suppress_radar requires radar_located and sets
-    radar_emitting to False, so no real world produces this state."""
+    suppressed although it was never located. suppress_radar requires
+    radar_located and no operator removes radar_located, so no execution of
+    the domain produces this state."""
     s = initial_state('s_corrupted', radar_emitting=True)
-    s.radar_suppressed['radar1'] = True       # contradicts radar_emitting = True
-    s.radar_located['radar1'] = False         # contradicts radar_suppressed = True
+    s.radar_suppressed['radar1'] = True       # contradicts radar_located = False
     return s
 
 
 def _contradictory_state():
     """Test case "contradictory initial state": the sensors report radar1 as
-    emitting AND as silent. The domain derives "silent" from radar_emitting
-    (m2: not radar_emitting), so the extra report radar_silent is carried in
-    the input but no method reads it; m1 is applicable and is chosen first."""
+    emitting AND as silent. The preconditions of m1 (radar emitting) and m2
+    (radar silent) both hold; the planner selects m1, the first applicable
+    method."""
     s = initial_state('s_contradictory', radar_emitting=True)
-    s.radar_silent = {'radar1': True}         # contradicts radar_emitting = True
+    s.radar_silent['radar1'] = True           # contradicts radar_emitting = True
     return s
 
 
@@ -214,7 +229,8 @@ SCENARIOS = {
         'description': 'Planned with m1, but the radar goes silent after '
                        'fly_to_area, so listen_passively fails during execution.',
         'state': lambda: initial_state('s_shutdown', radar_emitting=True),
-        'events': [{'after_step': 0, 'set': ('radar_emitting', 'radar1', False)}],
+        'events': [{'after_step': 0, 'set': ('radar_emitting', 'radar1', False)},
+                   {'after_step': 0, 'set': ('radar_silent', 'radar1', True)}],
     },
     'area_b': {
         'title': 'Silent radar in area B',
@@ -244,16 +260,16 @@ SCENARIOS = {
     },
     'corrupted': {
         'title': 'Corrupted sensor data',
-        'description': 'Inconsistent input: radar1 reported as suppressed and '
-                       'emitting at the same time, and suppressed without ever '
-                       'being located. The HTN does not check consistency.',
+        'description': 'Inconsistent input: radar1 reported as suppressed '
+                       'without ever being located. The HTN does not check '
+                       'consistency.',
         'state': lambda: _corrupted_state(),
         'events': [],
     },
     'contradictory': {
         'title': 'Contradictory initial state',
         'description': 'Faulty sensors: radar1 reported as emitting and as silent '
-                       'at the same time. No consistency check: m1 is selected.',
+                       'at the same time: m1 and m2 both apply, m1 is selected.',
         'state': lambda: _contradictory_state(),
         'events': [],
     },
