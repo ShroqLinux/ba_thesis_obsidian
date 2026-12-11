@@ -55,6 +55,10 @@ CONFIG = {
     'demo': False,             # demo mode: artificial delays to make each step visible
 }
 
+# Delay between plan calculation and transmission of the hash set from a
+# worker to the voter (seconds, always applied; demo mode adds its stagger)
+PUBLISH_DELAY = 3.0
+
 # Delays used in demo mode (seconds)
 DEMO = {
     # Paced so that each phase of a cycle outlasts the monitor's 5 s heartbeat

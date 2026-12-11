@@ -77,7 +77,7 @@ import sead_htn                      # loads and registers the HTN domain
 from sead_htn import gtpyhop
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY, TOPIC_VOTER_CONFIRMED, TOPIC_WORKER_PLAN,
-                      TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO,
+                      TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO, PUBLISH_DELAY,
                       apply_config, demo, topic_restart, topic_fault, topic_test_notice,
                       TOPIC_RESET, reset_exit)
 from planner import plan_request, execute_plan
@@ -207,10 +207,12 @@ def main():
         return result
 
     def publish_result(task, result, gen):
-        """Publish the hash set (after the demo delay, if on), then wait for
-        the voter's confirmation before executing."""
+        """Publish the hash set PUBLISH_DELAY s after planning (plus the demo
+        stagger, if on), then wait for the voter's confirmation before executing."""
+        delay = PUBLISH_DELAY
         if demo():
-            time.sleep(DEMO['publish_delay_per_worker'] * worker_number())
+            delay += DEMO['publish_delay_per_worker'] * worker_number()
+        time.sleep(delay)
         with gate_lock:
             if gen != gate['gen'] or mode['suspended'] or mode['hung']:
                 return                     # superseded or suspended meanwhile
@@ -223,7 +225,7 @@ def main():
         client.publish(TOPIC_PLAN_RESULT, json.dumps(sent), qos=1)
         status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
         log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
-            f'in {result["planning_ms"]:.2f} ms' + (' (demo delay)' if demo() else ''))
+            f'in {result["planning_ms"]:.2f} ms, sent after {delay:.1f} s')
         executor.emit(task['request_id'], 'awaiting_vote',
                       plan=result['plan'], state=task['state'])
 
@@ -335,10 +337,8 @@ def main():
             gate['gen'] += 1
             gen = gate['gen']
         executor.abort('new input task')   # synchronous: must finish before a new start
-        if demo():
-            threading.Thread(target=publish_result, args=(task, result, gen), daemon=True).start()
-        else:
-            publish_result(task, result, gen)
+        # in a thread: the publish delay must not block the MQTT callbacks
+        threading.Thread(target=publish_result, args=(task, result, gen), daemon=True).start()
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         log(f'disconnected: {reason_code}')

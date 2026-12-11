@@ -188,6 +188,14 @@ The node failure is simulated in this test in worker 2 by stopping the publishin
 
 \input{figures/heartbeat_failure}
 
+\paragraph{Observed results}
+The failure was injected in two situations, which differ in the state of the cluster at the moment worker-2 stops publishing heartbeats.
+
+\begin{description}
+  \item[(a) Failure during planning.] The monitor doesn't receive a heartbeat from worker-2 for 5s, then simultaneously broadcasts the node failure to the system and sends a restart signal to worker-2. Worker-2 receives the restart signal while all other components are suspended (on standby). The voter discards any hash sets it previously had while worker-1 and worker-3 clear state and cancel their current plan calculation. After worker-2 has completed its start-up, it broadcasts it's ready, upon which all other components transition into ready and can resume normal operation when the next cycle starts.
+  \item[(b) Failure while idle.] The same system response occurs as it was described in (a): the monitor detected the missing heartbeat after 5s, broadcast the node failure and triggered the restart, and worker-2 published its recovery message upon completing its start-up. Since no voting cycle was in progress, there were no pending hash sets for the voter to discard and no plan calculations for worker-1 and worker-3 to cancel. The failure therefore only affected the availabilty of worker-2, not any ongoing worker of the cluster.
+\end{description}
+
 \subsubsection{Test case 2: Corrupted transmission to voter}
 
 This test case examines the core function of TMR: masking a single fault. As defined in the assumptions, messages are always delivered, but their content can still be corrupted during transmission. In this test, all three worker nodes compute the same, correct task plan, but the hash set of worker 2 is corrupted on its way to the voter. To simulate this, a single hash in the hash set published by worker 2 is altered before it reaches the voter, while the transmission of worker 1 and worker 3 remain intact. All nodes stay operational and continue to publish their heartbeat messages. The voter receives two matching hash sets and one deviating set. It forms the majority from worker 1 and worker 3 and confirms their plan, so the voting cycle is completed and a correct task plan is forwarded. The fault is masked as intended. However, the voter attributes the deviation to worker 2, although its planning was correct: since the voter only evaluates the hashes it receives, it cannot distinguish a faulty node from a faulty transmission. The per-task hashes show at which task the deviation occurs, but not where it originated. As worker 2 remains responsive, the monitor detects no failure and no restart is triggered. The expected result of this test is that the cycle completes with the correct plan, while the deviation is recorded against the node that has not failed.
