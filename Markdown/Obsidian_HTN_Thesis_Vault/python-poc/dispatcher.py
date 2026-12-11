@@ -18,7 +18,7 @@ scenarios in MISSION_ORDER with DISPATCH_INTERVAL seconds in between. "stop"
 aborts a run between two input tasks; "start" during a run is ignored.
 
 Node failure (system/node_failure): the dispatcher suspends and sends
-nothing until system/ready (broadcast by the voter after its restart). It
+nothing until the failed worker has restarted and sent system/ready. It
 then waits for all workers again and, if the task in flight when the
 failure happened has no voter verdict, re-sends it (request id
 "<run_id>-<index>r<n>") before continuing the run.
@@ -109,6 +109,7 @@ class Dispatcher:
         self.suspended = threading.Event()     # set while the system is suspended
         self.interrupted = threading.Event()   # a node failure happened during a run
         self.state_before_suspend = 'idle'
+        self.failed = set()                    # failed nodes: suspended until each is ready
         self.verdicts = {}                     # request_id -> voter state
         self.rule_checks = {}                  # request_id -> rule-check record
         self.rc_gen = 0                        # bumped by node failures
@@ -191,22 +192,30 @@ class Dispatcher:
             self._rc_event(r, 'discarded', f'node failure: {node}; rule check aborted')
         if not self.suspended.is_set():
             self.state_before_suspend = self.status['state']
+        self.failed.add(node)
         self.suspended.set()
         self.interrupted.set()
         log(f'node failure of {node}: suspended, sending nothing')
         self.publish_status(state='suspended',
-                            message=f'suspended: node failure of {node}; waiting for system ready')
+                            message=f'suspended: node failure of {node}; waiting for ready from {node}')
 
-    def system_ready(self, reason):
-        if not self.suspended.is_set():
+    def system_ready(self, node):
+        """system/ready from a worker: resume once every failed node is ready."""
+        if not self.suspended.is_set() or node not in self.failed:
+            return
+        self.failed.discard(node)
+        if self.failed:
+            log(f'{node} ready; still waiting for {", ".join(sorted(self.failed))}')
+            self.publish_status(message=f'{node} ready; waiting for ready from '
+                                        f'{", ".join(sorted(self.failed))}')
             return
         self.suspended.clear()
-        log(f'system ready ({reason}): resuming')
+        log(f'{node} ready: resuming')
         if self.thread and self.thread.is_alive():
-            self.publish_status(message='system ready: resuming')
+            self.publish_status(message=f'{node} ready: resuming')
         else:
             self.interrupted.clear()
-            self.publish_status(state=self.state_before_suspend, message='system ready')
+            self.publish_status(state=self.state_before_suspend, message=f'{node} ready')
 
     def voter_event(self, ev):
         with self.lock:
@@ -444,7 +453,7 @@ def main():
             elif msg.topic == TOPIC_NODE_FAILURE:
                 dispatcher.node_failure(data.get('node', '?'))
             elif msg.topic == TOPIC_SYSTEM_READY:
-                dispatcher.system_ready(data.get('reason', ''))
+                dispatcher.system_ready(data.get('node'))
             else:
                 dispatcher.voter_event(data)
         else:

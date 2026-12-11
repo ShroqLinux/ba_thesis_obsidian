@@ -141,7 +141,7 @@ class UIState:
         self.voter_online = None
         self.rulechecks = {}             # request_id -> latest dispatcher rule-check state
         self.ruleset = None              # dispatcher/rules
-        self.system = {'state': 'ready', 'failed_node': None, 'log': []}
+        self.system = {'state': 'ready', 'failed_node': None, 'failed': [], 'log': []}
         self.config = dict(CONFIG)
         self.test = {'case': None, 'phase': 'idle', 'history': []}   # last test case run
         # architecture diagram: one status per component, last message per arrow
@@ -233,10 +233,25 @@ class UIState:
         elif topic == TOPIC_NODE_FAILURE:
             node = data.get('node', '?')
             self._worker(node)['monitor'] = 'failed'
+            failed = sorted(set(self.system.get('failed', [])) | {node})
+            self.system = dict(self.system, failed=failed)
             self.system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
-                              f'restart signal sent, all components suspended', node)
+                              f'restart signal sent, all components suspended until '
+                              f'{node} is ready', ', '.join(failed))
         elif topic == TOPIC_SYSTEM_READY:
-            self.system_event('ready', f'system ready: {data.get("reason")}; resuming')
+            node = data.get('node')
+            failed = self.system.get('failed', [])
+            if node not in failed:
+                self.system_event(self.system['state'], f'{node} started: ready')
+            else:
+                failed = [f for f in failed if f != node]
+                self.system = dict(self.system, failed=failed)
+                if failed:
+                    self.system_event('suspended', f'{node} ready; still waiting for '
+                                      f'{", ".join(failed)}', ', '.join(failed))
+                else:
+                    self.system_event('ready', f'{node} ready after restart: all '
+                                      f'components resume')
         elif topic == TOPIC_VOTER_ONLINE:
             self.voter_online = data
         elif topic == TOPIC_VOTER_EVENTS:
@@ -382,20 +397,24 @@ class UIState:
             flow('monitor', 'failure')
             comp('monitor', f'{node}: no heartbeat for {data.get("timeout_s", "?")} s: '
                  f'restart signal sent, node failure broadcast', 'fail')
-            comp('voter', 'suspended: discarding hash sets, restarting', 'warn')
-            comp('dispatcher', 'suspended: sends nothing', 'warn')
+            comp('voter', f'suspended: hash sets discarded, state cleared; waiting for {node}', 'warn')
+            comp('dispatcher', f'suspended: sends nothing until {node} is ready', 'warn')
             for w in DIAGRAM_WORKERS:
                 if w == node:
                     comp(w, 'failed: restart signal received', 'fail')
                 else:
                     comp(w, 'suspended: reset, execution cancelled', 'warn')
         elif topic == TOPIC_SYSTEM_READY:
-            comp('voter', 'restarted: system ready broadcast', 'ok')
-            if self.comps['dispatcher']['level'] == 'warn':
-                comp('dispatcher', 'resumed after system ready', 'info')
-            for w in DIAGRAM_WORKERS:
-                if self.comps[w]['level'] == 'warn':
-                    comp(w, 'resumed after system ready', 'info')
+            node = data.get('node')
+            if node in DIAGRAM_WORKERS:
+                comp(node, 'start-up completed: ready sent', 'ok')
+            if node in self.system.get('failed', []) and len(self.system['failed']) == 1:
+                comp('voter', f'{node} ready: resumed', 'info')
+                if self.comps['dispatcher']['level'] == 'warn':
+                    comp('dispatcher', f'{node} ready: resumed', 'info')
+                for w in DIAGRAM_WORKERS:
+                    if w != node and self.comps[w]['level'] == 'warn':
+                        comp(w, f'{node} ready: resumed', 'info')
         elif topic == 'sead/monitor/worker_recovered':
             comp('monitor', f'{data["worker_id"]} recovered: heartbeat resumed', 'ok')
             comp(data['worker_id'], 'restarted: back online', 'ok')
@@ -605,7 +624,7 @@ def describe(topic, payload):
         if topic == TOPIC_NODE_FAILURE:
             return f'monitor → all: node failure {d["node"]} ({d.get("reason")})'
         if topic == TOPIC_SYSTEM_READY:
-            return f'voter → all: system ready ({d.get("reason")})'
+            return f'{d.get("node")} → all: ready ({d.get("reason")})'
         if topic == TOPIC_CONFIG:
             return f'config: demo mode {"on" if d.get("demo") else "off"}'
         if topic == TOPIC_VOTER_ONLINE:
@@ -705,7 +724,7 @@ class Stager:
             elif topic == TOPIC_NODE_FAILURE:
                 label = f'node failure: {d.get("node")} ({d.get("reason")}): system suspended'
             elif topic == TOPIC_SYSTEM_READY:
-                label = f'system ready: {d.get("reason")}: components resume'
+                label = f'{d.get("node")} ready: {d.get("reason")}'
             if label:
                 self.stops.append((i, label))
         self.pos = off + len(items)

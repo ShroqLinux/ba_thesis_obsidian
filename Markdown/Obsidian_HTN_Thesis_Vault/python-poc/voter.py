@@ -14,21 +14,20 @@ If not all hash sets arrive within VOTE_TIMEOUT seconds, the request is
 "incomplete" and nothing is confirmed.
 
 Node failure (system/node_failure from the monitor): the voter suspends,
-discards every hash set it holds for undecided requests, restarts (clears
-its state; VOTER_RESTART_DELAY seconds) and then broadcasts system/ready, on
-which dispatcher and workers resume. It also broadcasts system/ready on
-startup.
+discards every hash set it holds for undecided requests and clears its
+state. It then waits (standby) until the failed worker has restarted and
+sent system/ready, and resumes only then.
 
 Demo mode (system/config): the match is revealed task by task ("checking",
 1.5 s per task, hash sets awaited up to 15 s) and the verdict is still published only after the last
-task; the restart after a node failure takes 6 s.
+task.
 
 Topics:
     in   input_task      start waiting for a request
     in   plan_result     hash sets from the workers
     in   system/node_failure   suspend, discard hash sets, restart
     in   system/reset    full reset: exit (Docker restarts it)
-    out  system/ready    JSON, QoS 1: voter (re)started, all components resume
+    in   system/ready    from a restarted worker: resume once every failed node is ready
     out  voter/events    JSON, QoS 1: the request's voter state after every
                          change (waiting -> receiving -> confirmed | rejected
                          | incomplete | no_plan)
@@ -42,7 +41,6 @@ Environment:
     MQTT_PORT         broker port                        (default: 1883)
     EXPECTED_WORKERS  comma-separated worker ids  (default: worker-1,worker-2,worker-3)
     VOTE_TIMEOUT      seconds to wait for all hash sets  (default: 5)
-    VOTER_RESTART_DELAY  seconds the restart takes          (default: 1)
 """
 
 import json
@@ -65,7 +63,6 @@ EXPECTED = [w.strip() for w in
             os.environ.get('EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',')
             if w.strip()]
 TIMEOUT = float(os.environ.get('VOTE_TIMEOUT', '5'))
-RESTART_DELAY = float(os.environ.get('VOTER_RESTART_DELAY', '1'))
 MAX_REQUESTS = 200
 
 
@@ -139,38 +136,37 @@ class Voter:
         self.lock = threading.Lock()
         self.requests = {}       # request_id -> request record
         self.suspended = False
-        self.generation = 0      # restarts; only the latest one signals ready
+        self.failed = set()      # failed nodes: suspended until each one is ready
+        self.generation = 0      # bumped by node failures (stops a running reveal)
 
-    # --- node failure: suspend, discard, restart, ready ------------------------
+    # --- node failure: suspend, discard, clear; resume on ready ------------------
 
     def node_failure(self, node):
         with self.lock:
             self.suspended = True
+            self.failed.add(node)
             self.generation += 1
-            gen = self.generation
             discarded = [r for r in self.requests.values() if not r['decided']]
             for r in discarded:
                 held = ', '.join(r['received']) or 'none'
                 r.update(decided=True, state='discarded',
                          reason=f'node failure: {node}; discarded hash sets ({held})')
                 self._event(r, 'discarded', r['reason'])
-            log(f'node failure of {node}: suspended, discarded {len(discarded)} '
-                f'undecided request(s), restarting')
-        threading.Thread(target=self._restart, args=(gen, node), daemon=True).start()
-
-    def _restart(self, gen, node):
-        time.sleep(DEMO['voter_restart'] if demo() else RESTART_DELAY)
-        with self.lock:
-            if gen != self.generation:      # another failure came in meanwhile
-                return
             self.requests = {}
-            self.suspended = False
-        log('restarted: broadcasting system/ready')
-        self.ready(f'voter restarted after node failure of {node}')
+            log(f'node failure of {node}: suspended, discarded {len(discarded)} '
+                f'undecided request(s), state cleared; waiting for ready from {node}')
 
-    def ready(self, reason):
-        self.client.publish(TOPIC_SYSTEM_READY, json.dumps(
-            {'by': 'voter', 'reason': reason, 'ts': time.time()}), qos=1)
+    def ready(self, node):
+        """system/ready from a worker: resume once every failed node is ready."""
+        with self.lock:
+            if node not in self.failed:
+                return
+            self.failed.discard(node)
+            if self.failed:
+                log(f'{node} ready; still waiting for {", ".join(sorted(self.failed))}')
+                return
+            self.suspended = False
+        log(f'{node} ready: resuming')
 
     def _record(self, request_id, scenario=None, source=None):
         r = self.requests.get(request_id)
@@ -301,10 +297,9 @@ def main():
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}; expecting {", ".join(EXPECTED)}, '
             f'timeout {TIMEOUT:g}s')
         c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_PLAN_RESULT, 1), (TOPIC_NODE_FAILURE, 1),
-                     (TOPIC_RESET, 1),
+                     (TOPIC_SYSTEM_READY, 1), (TOPIC_RESET, 1),
                      (TOPIC_CONFIG, 1)])
         c.publish(TOPIC_VOTER_ONLINE, 'online', qos=1, retain=True)
-        voter.ready('voter started')
 
     def on_message(c, userdata, msg):
         if msg.topic == TOPIC_RESET:
@@ -317,6 +312,8 @@ def main():
                 log(f'config: {CONFIG}')
             elif msg.topic == TOPIC_NODE_FAILURE:
                 voter.node_failure(data.get('node', '?'))
+            elif msg.topic == TOPIC_SYSTEM_READY:
+                voter.ready(data.get('node'))
             elif msg.topic == TOPIC_INPUT_TASK:
                 voter.input_task(data)
             else:

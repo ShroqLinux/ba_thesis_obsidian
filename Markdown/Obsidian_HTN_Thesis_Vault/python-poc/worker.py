@@ -15,7 +15,9 @@ Topics (WORKER_ID defaults to the container hostname):
                                   task aborts a running execution.
     system/node_failure           subscribed: suspend -- reset, cancel the
                                   current plan execution, ignore input tasks
-    system/ready                  subscribed: resume (voter has restarted)
+    system/ready                  published at the end of every start-up (JSON {node}):
+                                  this worker is ready. Subscribed: resume once every
+                                  failed node has sent it
     system/reset                  subscribed: full reset -> exit (Docker restarts it)
     sead/workers/<id>/restart     subscribed: restart this worker (the
                                   process exits; Docker restarts the container)
@@ -165,6 +167,7 @@ def main():
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     executor = Executor(client)
     mode = {'suspended': False, 'hung': False,
+            'failed': set(),           # nodes reported failed; suspended until each is ready
             'started': False,          # start-up completed (online, heartbeats, planning)
             'startup_fault': None,     # retained fault seen during start-up
             'corrupt_next': False}     # test case: corrupt the next hash set
@@ -295,6 +298,7 @@ def main():
             return                         # start-up not completed: ignore everything else
         if msg.topic == TOPIC_NODE_FAILURE:
             node = json.loads(msg.payload).get('node', '?')
+            mode['failed'].add(node)
             mode['suspended'] = True
             with gate_lock:                # a waiting plan is dropped (reset)
                 gate['pending'] = None
@@ -304,9 +308,15 @@ def main():
                              daemon=True).start()
             return
         if msg.topic == TOPIC_SYSTEM_READY:
-            if mode['suspended']:
-                log('system ready: resuming')
+            node = json.loads(msg.payload).get('node')
+            if node not in mode['failed']:
+                return                     # a start-up that ends no suspension
+            mode['failed'].discard(node)
+            if mode['failed']:
+                log(f'{node} ready; still waiting for {", ".join(sorted(mode["failed"]))}')
+                return
             mode['suspended'] = False
+            log(f'{node} ready: resuming')
             return
         if mode['hung'] or mode['suspended']:
             log(f'input task ignored ({"hung" if mode["hung"] else "suspended"})')
@@ -364,6 +374,11 @@ def main():
         notice('startup_completed', 'fault cleared: start-up completed')
     mode['started'] = True
     client.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
+    # ready: after a restart this ends the suspension of the other components
+    client.publish(TOPIC_SYSTEM_READY, json.dumps(
+        {'by': WORKER_ID, 'node': WORKER_ID, 'reason': f'{WORKER_ID} started',
+         'ts': time.time()}), qos=1)
+    log('start-up completed: ready sent')
 
     started = time.time()
     seq = 0

@@ -7,14 +7,16 @@ expires, the monitor
   1. sends the affected worker a restart signal, and
   2. broadcasts ONE node-failure message, on which voter, dispatcher and
      workers suspend (see voter.py for how the system resumes).
-If heartbeats from a failed worker resume, the monitor publishes that it has
-recovered and starts timing it again.
+A failed worker stays failed until it has restarted and sent system/ready
+(heartbeats alone do not end the failure); the monitor then publishes that
+it has recovered and starts timing it again.
 
 Topics:
     in   sead/workers/+/heartbeat      heartbeats from the workers
     out  sead/workers/<id>/restart     JSON, QoS 1, to the failed worker
     out  system/node_failure           JSON, QoS 1, broadcast on timer expiry
-    out  sead/monitor/worker_recovered JSON, QoS 1, on first heartbeat after failure
+    in   system/ready                  a worker completed its start-up
+    out  sead/monitor/worker_recovered JSON, QoS 1, on ready from a failed worker
     out  sead/monitor/status           "online" / "offline", retained (offline = last will)
     in   system/reset                  full reset: exit (Docker restarts it)
     in   sead/monitor/restart          restart the monitor (test case "unsuccessful
@@ -35,7 +37,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from protocol import (TOPIC_NODE_FAILURE, TOPIC_MONITOR_RESTART, TOPIC_MONITOR_STATUS,
+from protocol import (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_MONITOR_RESTART, TOPIC_MONITOR_STATUS,
                       TOPIC_RESET, reset_exit, topic_restart)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
@@ -60,18 +62,29 @@ class Monitor:
         self.workers = {}
 
     def heartbeat(self, worker_id, beat):
-        """Called for every heartbeat: (re)start the worker's timer."""
+        """Called for every heartbeat: (re)start the worker's timer. A failed
+        worker stays failed until its ready message (see ready())."""
         with self.lock:
             w = self.workers.get(worker_id)
-            recovered = w is not None and w['failed']
+            if w is not None and w['failed']:
+                w.update(last=beat, received=time.time())
+                return
             if w is None:
                 log(f'new worker {worker_id}, timer {TIMEOUT}s started')
             self.workers[worker_id] = {'deadline': time.monotonic() + TIMEOUT,
                                        'failed': False, 'last': beat,
                                        'received': time.time()}
-        if recovered:
-            log(f'worker {worker_id} RECOVERED (seq {beat.get("seq")})')
-            self._publish(TOPIC_RECOVERED, worker_id, beat, 'heartbeat resumed')
+
+    def ready(self, worker_id):
+        """system/ready: a failed worker has restarted -> recovered, timer restarted."""
+        with self.lock:
+            w = self.workers.get(worker_id)
+            if w is None or not w['failed']:
+                return
+            w.update(failed=False, deadline=time.monotonic() + TIMEOUT)
+            beat = w['last'] or {}
+        log(f'worker {worker_id} RECOVERED: ready received, timer {TIMEOUT}s restarted')
+        self._publish(TOPIC_RECOVERED, worker_id, beat, 'ready after restart')
 
     def check(self):
         """Called every TICK: report each worker whose timer has expired."""
@@ -111,7 +124,8 @@ def main():
             log(f'connect failed: {reason_code}')
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}, timeout {TIMEOUT}s')
-        c.subscribe([(TOPIC_HEARTBEAT, 0), (TOPIC_MONITOR_RESTART, 1), (TOPIC_RESET, 1)])
+        c.subscribe([(TOPIC_HEARTBEAT, 0), (TOPIC_MONITOR_RESTART, 1), (TOPIC_RESET, 1),
+                     (TOPIC_SYSTEM_READY, 1)])
         c.publish(TOPIC_MONITOR_STATUS, 'online', qos=1, retain=True)
 
     def on_message(c, userdata, msg):
@@ -121,6 +135,12 @@ def main():
             log('restart requested: exiting (Docker restarts the monitor, all timers are lost)')
             time.sleep(0.2)
             os._exit(1)
+        if msg.topic == TOPIC_SYSTEM_READY:
+            try:
+                monitor.ready(json.loads(msg.payload).get('node'))
+            except (ValueError, AttributeError):
+                log('ignoring malformed ready message')
+            return
         worker_id = msg.topic.split('/')[2]
         try:
             beat = json.loads(msg.payload)

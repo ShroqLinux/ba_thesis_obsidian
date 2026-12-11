@@ -45,7 +45,8 @@ TOPIC_RULES = 'dispatcher/rules'                  # the rule set, retained
 
 # Failure handling
 TOPIC_NODE_FAILURE = 'system/node_failure'  # monitor -> all: a node failed, suspend
-TOPIC_SYSTEM_READY = 'system/ready'         # voter -> all: restarted, resume
+TOPIC_SYSTEM_READY = 'system/ready'         # worker -> all: start-up completed (JSON {node});
+                                            # ends the suspension if node is the failed one
 
 
 # Runtime configuration (retained; set from the web UI, read by every component)
@@ -62,7 +63,6 @@ DEMO = {
     'publish_delay_per_worker': 3.0,   # worker-N publishes its hash set after N * this
     'vote_timeout': 15.0,              # voter: wait for all hash sets (covers the stagger)
     'check_delay_per_task': 1.5,       # voter: per task compared
-    'voter_restart': 6.0,              # voter restart after a node failure
     'rule_check_delay_per_pair': 2.0,  # dispatcher: per task pair checked
     'dispatch_interval': 40.0,         # between dispatcher input tasks
 }

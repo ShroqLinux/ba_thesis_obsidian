@@ -126,8 +126,8 @@ class HeartbeatFailure(TestCase):
     """The target worker stops sending heartbeats (and stops planning) while
     its process keeps running. Expected: the monitor's timer for it expires,
     the monitor sends it a restart signal and broadcasts a node failure, the
-    system suspends, the worker exits and Docker restarts it, the voter
-    restarts and broadcasts ready, and the system resumes."""
+    system suspends, the worker exits and Docker restarts it, it sends ready
+    after its start-up, and the system resumes."""
 
     key = 'heartbeat_failure'
     title = '1 · Heartbeat failure'
@@ -145,8 +145,8 @@ class HeartbeatFailure(TestCase):
     @property
     def description(self):
         return (f'{self.worker} stops sending heartbeats. The monitor detects it after '
-                f'{MONITOR_TIMEOUT:g} s, restarts it and suspends the system until the '
-                f'voter is ready again.')
+                f'{MONITOR_TIMEOUT:g} s, restarts it and suspends the system until '
+                f'{self.worker} is ready again.')
 
     def commands(self, request_id):
         return [cmd(topic_fault(self.worker), self.key)]
@@ -162,10 +162,11 @@ class HeartbeatFailure(TestCase):
                                 f'restart signal + node failure broadcast', False)
         if self._is(topic, 'status') and data == 'offline' and phase in ('injected', 'detected'):
             return 'restarting', f'{w} exited; Docker restarts the container', False
-        if topic == TOPIC_SYSTEM_READY and phase in ('detected', 'restarting'):
-            return None, 'voter restarted: system ready, components resume', False
+        if topic == TOPIC_SYSTEM_READY and isinstance(data, dict) and data.get('node') == w \
+                and phase in ('detected', 'restarting'):
+            return None, f'{w} restarted: ready sent, components resume', False
         if topic == TOPIC_RECOVERED and isinstance(data, dict) and data.get('worker_id') == w:
-            return 'recovered', f'{w} back: heartbeat resumed (seq 0)', False
+            return 'recovered', f'monitor: {w} recovered, timer restarted', False
         return None
 
     def progress(self, phase, worker):
@@ -311,7 +312,8 @@ class RestartFailure(TestCase):
         'injected':       ('heartbeats stopped; every start-up will abort', 'warn'),
         'detected':       ('failure detected: restart signal sent, system suspended', 'fail'),
         'restarting':     ('restarting (container)', 'fail'),
-        'restart_failed': ('restart unsuccessful: start-up aborts, Docker restarts again', 'fail'),
+        'restart_failed': ('restart unsuccessful: no ready message, cluster stays in standby',
+                           'fail'),
         'ending':         ('fault cleared: waiting for the next start-up', 'warn'),
         'recovered':      ('recovered', 'ok'),
     }
@@ -346,14 +348,13 @@ class RestartFailure(TestCase):
         if self._is(topic, 'test') and isinstance(data, dict) \
                 and data.get('event') == 'startup_aborted':
             return ('restart_failed' if phase != 'ending' else None), f'{w}: {data["message"]}', False
-        if topic == TOPIC_SYSTEM_READY:
-            return (None, f'voter restarted: system ready; {w} still missing, a dispatcher run '
-                          f'waits for its heartbeats (standby)', False)
+        if topic == TOPIC_SYSTEM_READY and isinstance(data, dict) and data.get('node') == w:
+            return None, f'{w} restarted: ready sent, components resume', False
         if topic == TOPIC_VOTER_EVENTS and isinstance(data, dict) \
                 and data.get('state') == 'incomplete':
             return None, f'voter: incomplete: {data.get("reason")}', False
         if topic == TOPIC_RECOVERED and isinstance(data, dict) and data.get('worker_id') == w:
-            return 'recovered', f'{w} back: heartbeat resumed', False
+            return 'recovered', f'monitor: {w} recovered, timer restarted', False
         return None
 
     def progress(self, phase, worker):
