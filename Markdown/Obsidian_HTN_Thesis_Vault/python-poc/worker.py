@@ -18,8 +18,8 @@ Topics (WORKER_ID defaults to the container hostname):
     system/ready                  subscribed: resume (voter has restarted)
     sead/workers/<id>/restart     subscribed: restart this worker (the
                                   process exits; Docker restarts the container)
-    sead/workers/<id>/fault       subscribed: fault injection for testing;
-                                  "hang" stops heartbeats and planning
+    sead/workers/<id>/fault       subscribed: test cases (test_cases.py);
+                                  "heartbeat_failure" stops heartbeats and planning
     voter/confirmed               subscribed: the voter's confirmation of a
                                   plan -> send it to the dispatcher
     worker_plan                   JSON, QoS 1: the confirmed plan, to the
@@ -231,9 +231,9 @@ def main():
             return
         if msg.topic == topic_fault(WORKER_ID):
             fault = msg.payload.decode(errors='replace').strip()
-            if fault == 'hang':
+            if fault == 'heartbeat_failure':
                 mode['hung'] = True
-                log('FAULT INJECTED: hang (no more heartbeats or planning)')
+                log('TEST CASE: heartbeat failure (no more heartbeats or planning)')
             return
         if msg.topic == TOPIC_NODE_FAILURE:
             node = json.loads(msg.payload).get('node', '?')

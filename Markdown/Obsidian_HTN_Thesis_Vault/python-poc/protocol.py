@@ -88,7 +88,7 @@ def topic_restart(worker_id):
 
 
 def topic_fault(worker_id):
-    """web UI -> one worker: inject a fault ("hang": stop heartbeats)"""
+    """web UI -> one worker: start a test case (see test_cases.py)"""
     return f'sead/workers/{worker_id}/fault'
 TOPIC_DISPATCHER_CONTROL = 'dispatcher/control'   # "start" / "stop"
 TOPIC_DISPATCHER_STATUS = 'dispatcher/status'     # JSON, retained

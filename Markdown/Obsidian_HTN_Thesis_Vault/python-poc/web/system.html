@@ -66,6 +66,11 @@
   <div class="note" id="note"></div>
 </div>
 <script>
+// Replay mode (/replay/system, or /replay on the diagram port): fed with the
+// recorded state at the replay cursor (replay.js); time stands still at the step.
+const REPLAY = !!window.REPLAY;
+let NOW = null;                         // replay time of the shown step
+const now = () => NOW ?? Date.now() / 1000;
 // Layout follows the TikZ figure: (x, y) in figure units, mapped to pixels.
 const U = 72, X = x => (x + 0.4) * U, Y = y => (3.5 - y) * U;
 const W = X(15.2), H = Y(-5.4);
@@ -160,7 +165,7 @@ function ensureWorkers(list) {
 
 function fmtAge(ts) {
   if (!ts) return '';
-  const a = Date.now() / 1000 - ts;
+  const a = now() - ts;
   return a < 1 ? 'now' : a < 60 ? Math.round(a) + ' s' : Math.round(a / 60) + ' min';
 }
 function setMsg(id, c, keepName) {
@@ -172,6 +177,7 @@ function setMsg(id, c, keepName) {
 const esc = s => String(s).replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
 
 function render(d) {
+  NOW = REPLAY ? d.now : null;
   const C = d.components;
   ensureWorkers(d.workers);
   for (const k of ['dispatcher', 'monitor', 'voter', 'actor']) {
@@ -179,7 +185,7 @@ function render(d) {
     const b = boxes[k];
     b.classList.remove('lvl-fail', 'lvl-warn', 'fresh');
     if (C[k].level === 'fail' || C[k].level === 'warn') b.classList.add('lvl-' + C[k].level);
-    else if (C[k].ts && Date.now() / 1000 - C[k].ts < 1.5) b.classList.add('fresh');
+    else if (C[k].ts && now() - C[k].ts < 1.5) b.classList.add('fresh');
   }
   for (const w of d.workers) setMsg(w, C[w], true);
   const worst = d.workers.map(w => C[w].level);
@@ -204,17 +210,27 @@ function render(d) {
   sys.textContent = 'system: ' + d.system.state + (d.system.failed_node ? ` (${d.system.failed_node})` : '');
   sys.className = 'badge ' + ({running: 'ok', ready: 'ok', suspended: 'fail', recovering: 'warn'}[d.system.state] || '');
   const mq = document.getElementById('mqtt');
-  mq.textContent = 'MQTT: ' + (d.mqtt.connected ? 'connected' : 'disconnected');
+  mq.textContent = REPLAY ? 'recorded MQTT traffic' : 'MQTT: ' + (d.mqtt.connected ? 'connected' : 'disconnected');
   mq.className = 'badge ' + (d.mqtt.connected ? 'ok' : 'fail');
   document.getElementById('demo').style.display = d.demo ? '' : 'none';
-  if (location.port === String(d.system_port) && d.main_port)
-    document.getElementById('mainLink').href = `${location.protocol}//${location.hostname}:${d.main_port}/`;
+  const onSysPort = location.port === String(d.system_port);
+  if (onSysPort && d.main_port)
+    document.getElementById('mainLink').href = `${location.protocol}//${location.hostname}:${d.main_port}/${REPLAY ? 'replay' : ''}`;
+  else if (REPLAY) document.getElementById('mainLink').href = '/replay';
+  if (REPLAY && window.setReplayLiveLink) window.setReplayLiveLink(onSysPort ? '/' : '/system');
   document.getElementById('note').textContent =
     `Actor nodes are a black box: execution is simulated by the planner nodes; the status shown is ${d.track_worker}'s execution. ` +
     'Arrows light up when a message passes on that path.';
 }
 
 async function poll() {
+  if (REPLAY) {             // replay.js calls onReplayState on every step change
+    document.title = 'SEAD system architecture: replay';
+    document.querySelector('header h1').textContent = 'SEAD system architecture: replay';
+    document.getElementById('mainLink').textContent = '← main page replay';
+    window.onReplayState = st => { if (st.system) render(st.system); };
+    return;
+  }
   try { render(await (await fetch('/api/system')).json()); }
   catch (e) { document.getElementById('mqtt').textContent = 'web server unreachable'; }
   setTimeout(poll, 400);

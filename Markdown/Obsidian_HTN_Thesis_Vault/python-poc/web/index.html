@@ -122,12 +122,16 @@
             white-space:pre-wrap; color:var(--muted); }
   #sysLog .latest { color:var(--text); }
   section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
-  #faultBtn { font:inherit; font-size:12px; padding:5px 10px; border:0; border-radius:4px; color:#fff;
-              background:var(--fail); cursor:pointer; width:100%; }
-  #faultBtn:disabled { opacity:.4; cursor:default; }
-  #faultPhase { font-weight:600; font-size:12px; margin:8px 0 4px; }
-  #faultHint { color:var(--muted); font-size:11px; }
-  #faultLog { font:11px ui-monospace, monospace; margin-top:6px; white-space:pre-wrap; }
+  .tcase { border:1px solid var(--line); border-radius:5px; padding:8px; margin-bottom:6px; }
+  .tcase.active { border-color:var(--chosen); background:#f8faff; }
+  .tcase-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  .tcase-head small { color:var(--muted); font-family:ui-monospace, monospace; }
+  .tcase p { margin:4px 0 0; color:var(--muted); font-size:11px; }
+  .tcase button { font:inherit; font-size:12px; padding:3px 10px; border:0; border-radius:4px; color:#fff;
+                  background:var(--fail); cursor:pointer; }
+  .tcase button:disabled { opacity:.4; cursor:default; }
+  #testPhase { font-weight:600; font-size:12px; margin:8px 0 4px; }
+  #testLog { font:11px ui-monospace, monospace; margin-top:6px; white-space:pre-wrap; }
   .meter { height:6px; background:#eef0f3; border-radius:3px; overflow:hidden; margin:4px 0; }
   .meter div { height:100%; background:var(--run); transition:width .9s linear; }
   label.loop { font-size:12px; display:flex; align-items:center; gap:3px; cursor:pointer; }
@@ -159,8 +163,9 @@
 <header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1>
   <div class="modes">
     <a id="sysLink" href="/system" target="_blank" title="live architecture diagram">system diagram ↗</a>
+    <a id="replayLink" href="/replay" target="_blank" title="step through recorded runs">replay ↗</a>
     <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
-    <label title="slow motion: staggered hash sets, task-by-task voting, slower execution and restart">
+    <label class="live-only" title="slow motion: staggered hash sets, task-by-task voting and rule check, slower restart">
       <input type="checkbox" id="cfgDemo"> demo mode</label>
   </div>
 </header>
@@ -171,23 +176,24 @@
       <div id="sysLog"></div>
     </section>
     <section><h2>Workers (MQTT)</h2><table id="workers"></table></section>
-    <section id="faultSection"><h2>Fault injection · <span id="faultWorker">worker-2</span></h2>
-      <button id="faultBtn">Inject node failure</button>
-      <div id="faultPhase"></div>
-      <div id="faultMeter"></div>
-      <div id="faultLog"></div>
-      <div id="faultHint"></div>
+    <section id="testSection"><h2>Test cases</h2>
+      <div id="testList"></div>
+      <div id="testRun">
+        <div id="testPhase"></div>
+        <div id="testMeter"></div>
+        <div id="testLog"></div>
+      </div>
     </section>
     <section><h2>Dispatcher</h2>
       <div class="disp-head">
-        <button id="dispStart">Start</button><button id="dispStop">Stop</button>
-        <label class="loop" title="repeat the run until stopped"><input type="checkbox" id="dispLoop"> loop</label>
+        <button id="dispStart" class="live-only">Start</button><button id="dispStop" class="live-only">Stop</button>
+        <label class="loop live-only" title="repeat the run until stopped"><input type="checkbox" id="dispLoop"> loop</label>
         <span id="dispState">-</span>
       </div>
       <div id="dispMsg"></div>
       <ol class="disp" id="dispList"></ol>
     </section>
-    <section><h2>Scenarios</h2><div id="scenarios"></div></section>
+    <section><h2>Scenarios</h2><div id="scenarios" class="live-only"></div></section>
     <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
   </div>
   <div class="col">
@@ -228,6 +234,10 @@
 
 <script>
 const $ = id => document.getElementById(id);
+// Replay mode (/replay): the same page, fed with the recorded state at the
+// replay cursor (replay.js) instead of the live stream; controls disabled.
+const REPLAY = !!window.REPLAY;
+const api = p => REPLAY ? p + (p.includes('?') ? '&' : '?') + 'replay=1' : p;
 let scenarios = [], current = null, source = null, lastState = null;
 
 const fmtTask = t => `${t[0]}(${t.slice(1).join(', ')})`;
@@ -426,13 +436,14 @@ function renderRule(rc, requestId) {
 }
 
 async function showRequest(requestId) {
-  const v = await (await fetch(`/api/view?request_id=${encodeURIComponent(requestId)}`)).json();
+  const v = await (await fetch(api(`/api/view?request_id=${encodeURIComponent(requestId)}`))).json();
   if (!v.pending) render(v);
 }
 
 // (a) run a scenario: publish it as an input task; the tracked worker's plan
 // and execution then arrive over the live stream like any other
 async function select(key) {
+  if (REPLAY) return;
   highlightScenario(key);
   const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                      body: JSON.stringify({scenario: key})});
@@ -496,35 +507,48 @@ function renderSystem(sys) {
   $('sysLog').scrollTop = 1e9;
 }
 
-const FAULT_PHASES = {
-  idle:       ['healthy', 'var(--ok)'],
-  hung:       ['hung: no heartbeats', 'var(--run)'],
-  detected:   ['failure detected: restart signal sent, system suspended', 'var(--fail)'],
-  restarting: ['restarting (container)', 'var(--fail)'],
-  recovered:  ['recovered', 'var(--ok)'],
-};
+// Test cases (test_cases.py): one card per case with a run button, and the
+// phases of the last run (from the MQTT traffic, so also in the replay)
+const LEVEL_COLOR = {ok: 'var(--ok)', info: 'var(--chosen)', warn: 'var(--run)', fail: 'var(--fail)'};
 
-function renderFault(d) {
-  const f = d.fault;
-  if (!f) return;
-  const w = d.workers.find(x => x.id === f.worker);
-  $('faultWorker').textContent = f.worker;
-  const busy = ['hung', 'detected', 'restarting'].includes(f.phase);
-  const alive = w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
-  $('faultBtn').disabled = !d.mqtt.connected || busy || !alive;
-  const [label, color] = FAULT_PHASES[f.phase] || [f.phase, 'var(--muted)'];
-  $('faultPhase').textContent = label; $('faultPhase').style.color = color;
-  $('faultSection').classList.toggle('suspended', busy);
-  if (f.phase === 'hung' && w && w.age_s !== null) {
-    const pct = Math.min(100, 100 * w.age_s / f.monitor_timeout);
-    $('faultMeter').innerHTML = `<small>no heartbeat for ${w.age_s.toFixed(1)} s of ${f.monitor_timeout} s (monitor timeout)</small>
-      <div class="meter"><div style="width:${pct}%"></div></div>`;
-  } else $('faultMeter').innerHTML = '';
-  const t0 = f.history.length ? f.history[0].ts : 0;
-  $('faultLog').textContent = f.history.map(h => `+${(h.ts - t0).toFixed(1).padStart(5)} s  ${h.message}`).join('\n');
-  $('faultHint').textContent = f.phase === 'idle'
-    ? `${f.worker} stops sending heartbeats (hang). The monitor detects it after ${f.monitor_timeout} s, ` +
-      `restarts it and suspends the system until the voter is ready again.` : '';
+function renderTests(d) {
+  const t = d.tests;
+  if (!t) return;
+  const run = t.run;
+  const key = t.cases.map(c => c.key).join();
+  if ($('testList').dataset.key !== key) {
+    $('testList').dataset.key = key;
+    $('testList').innerHTML = t.cases.map(c => `
+      <div class="tcase" data-case="${c.key}">
+        <div class="tcase-head"><b>${esc(c.title)} <small>· ${esc(c.worker)}</small></b>
+          <button class="live-only" data-case="${c.key}">Run</button></div>
+        <p>${esc(c.description)}</p>
+      </div>`).join('');
+    document.querySelectorAll('#testList button').forEach(b => b.onclick = () => {
+      b.disabled = true; runTest(b.dataset.case);
+    });
+  }
+  document.querySelectorAll('#testList .tcase').forEach(el => {
+    const c = t.cases.find(x => x.key === el.dataset.case);
+    const w = d.workers.find(x => x.id === c.worker);
+    const alive = w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
+    el.classList.toggle('active', !!run && run.case === c.key);
+    el.querySelector('button').disabled = REPLAY || !d.mqtt.connected || t.busy || !alive;
+  });
+  $('testSection').classList.toggle('suspended', t.busy);
+  if (!run) { $('testPhase').textContent = ''; $('testMeter').innerHTML = ''; $('testLog').textContent = ''; return; }
+  $('testPhase').textContent = `${run.title} · ${run.worker}: ${run.label}`;
+  $('testPhase').style.color = LEVEL_COLOR[run.level] || 'var(--muted)';
+  $('testMeter').innerHTML = run.progress ? `<small>${esc(run.progress.label)}</small>
+      <div class="meter"><div style="width:${run.progress.pct}%"></div></div>` : '';
+  const t0 = run.history.length ? run.history[0].ts : 0;
+  $('testLog').textContent = run.history.map(h => `+${(h.ts - t0).toFixed(1).padStart(5)} s  ${h.message}`).join('\n');
+}
+
+async function runTest(key) {
+  const r = await fetch('/api/test_case', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                           body: JSON.stringify({case: key})});
+  if (!r.ok) alert((await r.json()).error);
 }
 
 function renderConfig(cfg) {
@@ -536,12 +560,6 @@ function renderConfig(cfg) {
 async function setConfig(changes) {
   const r = await fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                         body: JSON.stringify(changes)});
-  if (!r.ok) alert((await r.json()).error);
-}
-
-async function injectFault(worker) {
-  const r = await fetch('/api/fault', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                       body: JSON.stringify({worker})});
   if (!r.ok) alert((await r.json()).error);
 }
 
@@ -584,12 +602,18 @@ async function dispatcherAction(action) {
 }
 
 async function pollWorkers() {
-  try {
-    const d = await (await fetch('/api/workers')).json();
+  if (REPLAY) return;
+  try { renderPanels(await (await fetch('/api/workers')).json()); }
+  catch (e) { $('workers').innerHTML = '<tr><td>web server unreachable</td></tr>'; }
+}
+
+// the side panels, from /api/workers (live) or the replay state
+function renderPanels(d) {
+  {
     renderDispatcher(d);
     renderSystem(d.system);
     renderConfig(d.config);
-    renderFault(d);
+    renderTests(d);
     renderRuleSet(d.rule_set);
     $('voterOnline').textContent = d.mqtt.enabled ? `voter ${d.voter || 'not seen'}` : 'voter needs MQTT';
     if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
@@ -602,7 +626,7 @@ async function pollWorkers() {
       return `<tr><td><span class="dot ${state}"></span>${esc(w.id)}</td>
         <td>${state}<br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
     }).join('');
-  } catch (e) { $('workers').innerHTML = '<tr><td>web server unreachable</td></tr>'; }
+  }
 }
 
 (async () => {
@@ -619,7 +643,21 @@ async function pollWorkers() {
     $('dispLoop').blur(); pollWorkers();
   };
   $('cfgDemo').onchange = () => { setConfig({demo: $('cfgDemo').checked}); $('cfgDemo').blur(); };
-  $('faultBtn').onclick = () => { $('faultBtn').disabled = true; injectFault($('faultWorker').textContent); };
+  if (REPLAY) {
+    document.title = 'SEAD HTN · replay';
+    $('replayLink').style.display = 'none';
+    $('trackLabel').textContent = `tracking ${tracked}`;
+    placeholder('Select a recording in the replay bar.');
+    window.onReplayState = st => {
+      if (!st.cursor) return placeholder('Nothing to replay yet.');
+      renderPanels(st.workers);
+      tracked = st.workers.tracked.worker_id;
+      $('trackLabel').textContent = `tracking ${tracked}`;
+      if (st.view) render(st.view);
+      else { view = null; placeholder(`${tracked} has no plan yet at this step.`); }
+    };
+    return;
+  }
   connectLive();
   pollWorkers(); setInterval(pollWorkers, 1000);
 })();
@@ -627,8 +665,14 @@ async function pollWorkers() {
 <script>
 // the diagram has its own port: point the header link there
 fetch('/api/system').then(r => r.json()).then(d => {
+  const path = window.REPLAY ? 'replay' : '';
   if (d.system_port && String(d.system_port) !== location.port)
-    document.getElementById('sysLink').href = `${location.protocol}//${location.hostname}:${d.system_port}/`;
+    document.getElementById('sysLink').href = `${location.protocol}//${location.hostname}:${d.system_port}/${path}`;
+  else if (window.REPLAY) document.getElementById('sysLink').href = '/replay/system';
+  if (window.REPLAY) {
+    document.getElementById('sysLink').textContent = 'system diagram replay ↗';
+    if (window.setReplayLiveLink) window.setReplayLiveLink('/');
+  }
 }).catch(() => {});
 </script>
 </body>

@@ -11,26 +11,47 @@ execution (sead/workers/<id>/execution) are pushed to the browser over
 scenario run in the UI. Without MQTT (MQTT_HOST unset or paho missing) the
 web server plans and executes locally instead.
 
+Everything the UI shows (UIState) is derived only from the MQTT messages the
+server receives. Every message is also kept in a journal, and every
+scenario run, dispatcher run and test case start sets a marker in it; a
+recording runs from its marker to the next one (a test case started during
+a run stays part of that run). The replay pages rebuild the UI state at the end of each stage of a cycle
+(input task sent, planning finished, voter verdict, plans handed to the
+dispatcher, rule check finished; see Stager), stepping in both directions. Replay only: the live system is
+never paused or changed by it.
+
 Endpoints:
     GET  /                        the UI (index.html)
     GET  /system                  live architecture diagram (system.html)
+    GET  /replay                  replay of the UI        (index.html, replay mode)
+    GET  /replay/system           replay of the diagram   (system.html, replay mode)
     GET  /api/system              one status message per component + recent
                                   message flows, for the diagram
     GET  /api/scenarios           scenario list with initial states
     POST /api/run                 {"scenario": KEY} -> input_task (or local plan)
     GET  /api/view[?request_id=]  tracked worker's result for a request
                                   (default: its latest), incl. tree
-    GET  /api/workers             workers, dispatcher status, tracked worker
+    GET  /api/workers             workers, dispatcher status, test cases, ...
     POST /api/dispatcher          {"action": "start" | "stop"} or
                                   {"action": "loop", "enabled": bool} -> dispatcher/control
     POST /api/config              {"demo": bool} -> system/config
                                   (retained; read by every component)
-    POST /api/fault               {"worker": ID} -> inject a "hang" fault (testing);
-                                  the UI's fault panel targets FAULT_WORKER (worker-2)
+    POST /api/test_case           {"case": KEY} -> start a test case (test_cases.py)
     GET  /api/live                Server-Sent Events: the tracked worker's
                                   plans ("plan") and execution steps ("exec")
+    GET  /api/replay/state[?since=VERSION]
+                                  replay cursor + recordings, and the UI state at
+                                  the cursor (workers, view, system)
+    POST /api/replay              {"action": "open", "marker": ID} |
+                                  {"action": "step", "delta": +-N} |
+                                  {"action": "seek", "step": N}
+    /api/view, /api/workers and /api/system take ?replay=1 to answer from the
+    replay cursor instead of the live state.
+
+On port SYSTEM_PORT (default 8001) "/" is the diagram and "/replay" its replay.
 """
 
+import copy
 import json
 import os
 import queue
@@ -48,9 +69,11 @@ from sead_htn import gtpyhop         # noqa: E402
 from planner import plan_request, execute_plan                 # noqa: E402
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
                       TOPIC_EXECUTION, TOPIC_VOTER_EVENTS, TOPIC_VOTER_ONLINE,
+                      TOPIC_VOTER_CONFIRMED,
                       TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG,
-                      DEMO, apply_config, topic_fault, TOPIC_RULE_CHECK, TOPIC_RULES,
+                      DEMO, apply_config, TOPIC_RULE_CHECK, TOPIC_RULES,
                       make_input_task, state_to_dict)
+from test_cases import TEST_CASES   # noqa: E402
 
 try:
     import paho.mqtt.client as mqtt
@@ -60,62 +83,22 @@ except ImportError:                  # MQTT is optional when run locally
 gtpyhop.verbose = 0
 TRACK_WORKER = os.environ.get('TRACK_WORKER', 'worker-1')
 LOCAL_STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))  # offline mode
-FAULT_WORKER = os.environ.get('FAULT_WORKER', 'worker-2')          # fault panel target
 SYSTEM_PORT = int(os.environ.get('SYSTEM_PORT', '8001'))          # diagram page port
 # port the browser uses for the diagram (differs from SYSTEM_PORT behind Docker port mapping)
 SYSTEM_PUBLIC_PORT = int(os.environ.get('SYSTEM_PUBLIC_PORT', str(SYSTEM_PORT)))
 MAIN_PUBLIC_PORT = int(os.environ.get('MAIN_PUBLIC_PORT', '8000'))   # main page, for the back link
-MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))  # shown in fault panel
-###############################################################################
-# Worker monitor: subscribes to the workers' heartbeat and status topics.
+MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))
+DIAGRAM_WORKERS = [w.strip() for w in os.environ.get(
+    'EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',') if w.strip()]
 
-WORKERS = {}                 # worker_id -> {'status', 'last', 'seen', 'monitor'}
 MQTT_STATE = {'enabled': False, 'connected': False}
 MQTT_CLIENT = None
-DISPATCHER = {'status': None}            # last retained dispatcher/status
-RESULTS = {}                 # request_id -> {worker_id: {'success', 'tasks'}}
-REQUESTS = {}                # request_id -> input_task message
-TRACKED = {}                 # request_id -> plan_result of the tracked worker
-TRACK = {'latest': None}     # request_id of the tracked worker's latest result
-EXECS = {}                   # request_id -> tracked worker's execution events
-VOTES = {}                   # request_id -> latest voter state (voter/events)
-VOTER = {'online': None}     # voter/online
-RULECHECKS = {}              # request_id -> latest dispatcher rule-check state
-RULESET = {'pairs': None}    # dispatcher/rules (retained)
-SYSTEM = {'state': 'ready', 'failed_node': None, 'log': []}   # failure handling
-
-
-# Fault injection on FAULT_WORKER, phase by phase:
-# idle -> hung -> detected (monitor) -> restarting -> recovered
-FAULT = {'worker': FAULT_WORKER, 'phase': 'idle', 'history': []}
-
-
-def fault_phase(phase, message, reset=False):
-    if reset:
-        FAULT['history'] = []
-    if phase:
-        FAULT['phase'] = phase
-    FAULT['history'] = FAULT['history'] + [{'phase': phase or FAULT['phase'],
-                                            'message': message, 'ts': time.time()}]
-
-
-def system_event(state, message, failed_node=None):
-    SYSTEM['state'] = state
-    if failed_node is not None:
-        SYSTEM['failed_node'] = failed_node
-    SYSTEM['log'] = (SYSTEM['log'] + [{'ts': time.time(), 'message': message}])[-12:]
-    broadcast('system', SYSTEM)
 SUBSCRIBERS = set()          # one queue per open /api/live stream
-LOCK = threading.Lock()
-MAX_ENTRIES = 200
+LOCK = threading.RLock()     # guards LIVE, the journal and the markers
+MAX_ENTRIES = 200            # per-request history kept in a UIState
 
-
-def _put(d, key, value):
-    """Insert into a bounded dict (oldest entries dropped)."""
-    with LOCK:
-        d[key] = value
-        while len(d) > MAX_ENTRIES:
-            d.pop(next(iter(d)))
+_IDLE = {'dispatcher': 'idle: waiting for start', 'monitor': 'waiting for heartbeats',
+         'voter': 'ready: waiting for hash sets', 'actor': 'idle: no plan to execute'}
 
 
 def broadcast(event, data):
@@ -124,33 +107,684 @@ def broadcast(event, data):
         q.put((event, data))
 
 
-def store_result(result):
-    _put(RESULTS, result['request_id'],
-         dict(RESULTS.get(result['request_id'], {}),
-              **{result['worker_id']: {'success': result['success'],
-                                       'tasks': len(result['plan'])}}))
-    if result['worker_id'] in (TRACK_WORKER, 'local'):
-        _put(TRACKED, result['request_id'], result)
-        TRACK['latest'] = result['request_id']
-        broadcast('plan', view(result['request_id']))
+def _short(rid):
+    return str(rid)[-6:]
 
 
-def store_exec(ev):
-    """One execution step of the tracked worker."""
+def _parse(payload):
+    try:
+        return json.loads(payload)
+    except (ValueError, TypeError):
+        return payload.decode(errors='replace') if isinstance(payload, bytes) else payload
+
+
+###############################################################################
+# UI state: built only from MQTT messages (apply), so it can be rebuilt from
+# the journal for the replay.
+
+class UIState:
+    def __init__(self, live=False):
+        self.live = live                 # the live state pushes /api/live events
+        self.now = time.time()           # time of the last applied message
+        self.workers = {}                # worker_id -> {'status', 'last', 'seen', 'monitor'}
+        self.dispatcher = None           # last dispatcher/status
+        self.results = {}                # request_id -> {worker_id: {'success', 'tasks'}}
+        self.requests = {}               # request_id -> input_task message
+        self.tracked = {}                # request_id -> plan_result of the tracked worker
+        self.latest = None               # request_id of the tracked worker's latest result
+        self.execs = {}                  # request_id -> tracked worker's execution events
+        self.votes = {}                  # request_id -> latest voter state
+        self.voter_online = None
+        self.rulechecks = {}             # request_id -> latest dispatcher rule-check state
+        self.ruleset = None              # dispatcher/rules
+        self.system = {'state': 'ready', 'failed_node': None, 'log': []}
+        self.config = dict(CONFIG)
+        self.test = {'case': None, 'phase': 'idle', 'history': []}   # last test case run
+        # architecture diagram: one status per component, last message per arrow
+        self.comps = {name: {'msg': _IDLE.get(name, 'idle: waiting for input task'),
+                             'level': 'idle', 'ts': 0}
+                      for name in list(_IDLE) + DIAGRAM_WORKERS}
+        self.flows = {}
+
+    PER_REQUEST = ('results', 'requests', 'tracked', 'execs', 'votes', 'rulechecks')
+
+    def clone(self, keep=20):
+        """Independent copy (for a replay base) with the per-request history
+        cut to the newest `keep` requests."""
+        c = copy.copy(self)
+        for name, value in vars(self).items():
+            if name in self.PER_REQUEST:
+                value = dict(list(value.items())[-keep:])
+            setattr(c, name, copy.deepcopy(value))
+        c.live = False
+        return c
+
+    # --- helpers ---------------------------------------------------------------
+
+    def _emit(self, event, data):
+        if self.live:
+            broadcast(event, data)
+
+    def _put(self, d, key, value):
+        d[key] = value
+        while len(d) > MAX_ENTRIES:
+            d.pop(next(iter(d)))
+
+    def _worker(self, wid):
+        return self.workers.setdefault(wid, {'status': None, 'last': None,
+                                             'seen': None, 'monitor': None})
+
+    def system_event(self, state, message, failed_node=None):
+        self.system = dict(self.system, state=state,
+                           log=(self.system['log'] + [{'ts': self.now, 'message': message}])[-12:])
+        if failed_node is not None:
+            self.system['failed_node'] = failed_node
+        self._emit('system', self.system)
+
+    def comp(self, name, msg, level='info'):
+        self.comps[name] = {'msg': msg, 'level': level, 'ts': self.now}
+
+    def flow(self, name, kind='msg'):
+        f = self.flows.get(name)
+        if kind == 'heartbeat' and f and f['kind'] == 'failure' and self.now - f['ts'] < 3:
+            return                             # keep the failure flash visible
+        self.flows[name] = {'ts': self.now, 'kind': kind}
+
+    def store_result(self, result):
+        self._put(self.results, result['request_id'],
+                  dict(self.results.get(result['request_id'], {}),
+                       **{result['worker_id']: {'success': result['success'],
+                                                'tasks': len(result['plan'])}}))
+        if result['worker_id'] in (TRACK_WORKER, 'local'):
+            self._put(self.tracked, result['request_id'], result)
+            self.latest = result['request_id']
+            self._emit('plan', self.view(result['request_id']))
+
+    def store_exec(self, ev):
+        self._put(self.execs, ev['request_id'], self.execs.get(ev['request_id'], []) + [ev])
+        self._emit('exec', ev)
+
+    # --- one MQTT message --------------------------------------------------------
+
+    def apply(self, topic, payload, ts):
+        self.now = ts
+        data = _parse(payload)
+        for step in (self._diagram, self._main, self._test_case):
+            try:
+                step(topic, data, payload)
+            except (KeyError, TypeError, IndexError, AttributeError, ValueError):
+                pass
+
+    def _main(self, topic, data, payload):
+        if topic == TOPIC_RULES:
+            self.ruleset = data
+        elif topic == TOPIC_RULE_CHECK:
+            self._put(self.rulechecks, data['request_id'], data)
+            self._emit('rule', data)
+        elif topic == TOPIC_CONFIG:
+            self.config.update({k: bool(v) for k, v in data.items() if k in CONFIG})
+            if self.live:
+                apply_config(payload)
+            self._emit('config', self.config_snapshot())
+        elif topic == TOPIC_NODE_FAILURE:
+            node = data.get('node', '?')
+            self._worker(node)['monitor'] = 'failed'
+            self.system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
+                              f'restart signal sent, all components suspended', node)
+        elif topic == TOPIC_SYSTEM_READY:
+            self.system_event('ready', f'system ready: {data.get("reason")}; resuming')
+        elif topic == TOPIC_VOTER_ONLINE:
+            self.voter_online = data
+        elif topic == TOPIC_VOTER_EVENTS:
+            self._put(self.votes, data['request_id'], data)
+            self._emit('vote', data)
+        elif topic == 'dispatcher/status':
+            self.dispatcher = data
+        elif topic == TOPIC_INPUT_TASK:
+            self._put(self.requests, data['request_id'], data)
+        elif topic == TOPIC_PLAN_RESULT:
+            self.store_result(data)
+        elif topic.startswith('sead/'):
+            parts = topic.split('/')
+            if parts[1] == 'monitor':          # sead/monitor/worker_recovered
+                self._worker(data['worker_id'])['monitor'] = 'ok'
+                if parts[2] == 'worker_recovered':
+                    self.system_event(self.system['state'],
+                                      f'{data["worker_id"]} recovered: heartbeat resumed')
+                return
+            _, _, wid, kind = parts
+            if kind == 'execution':
+                if wid in (TRACK_WORKER, 'local'):
+                    self.store_exec(data)
+                return
+            w = self._worker(wid)
+            if kind == 'status':
+                w['status'] = data
+            elif kind == 'heartbeat':
+                w['last'] = data
+                w['seen'] = self.now
+                w['status'] = 'online'
+
+    def _test_case(self, topic, data, payload):
+        for case in TEST_CASES.values():
+            active = self.test['case'] == case.key
+            change = case.observe(topic, data, self.test['phase'] if active else 'idle')
+            if not change:
+                continue
+            phase, message, starts = change
+            if starts:
+                self.test = {'case': case.key, 'phase': phase, 'history': []}
+                self.system_event(self.system['state'],
+                                  f'test case: {case.title} on {case.worker}')
+            elif not active:
+                continue
+            elif phase:
+                self.test['phase'] = phase
+            self.test['history'] = self.test['history'] + [
+                {'phase': self.test['phase'], 'message': message, 'ts': self.now}]
+
+    def _diagram(self, topic, data, payload):
+        """Derive the components' current activity from one MQTT message."""
+        comp, flow = self.comp, self.flow
+        parts = topic.split('/')
+        if topic == TOPIC_INPUT_TASK:
+            flow('input')
+            if data.get('source') == 'dispatcher':
+                comp('dispatcher', f'sent input task: {data.get("title")} (…{_short(data["request_id"])})')
+            for w in DIAGRAM_WORKERS:
+                if self.comps[w]['level'] not in ('fail', 'warn'):
+                    comp(w, f'received input task {data.get("scenario")}: planning')
+        elif topic == TOPIC_PLAN_RESULT:
+            flow('plan')
+            n = len(data.get('plan', []))
+            comp(data['worker_id'], f'planned: {n} tasks, hash set sent to voter'
+                 if data.get('success') else 'planned: no plan found, sent to voter')
+        elif topic == 'worker_plan':
+            flow('plan')
+        elif topic == 'dispatcher/confirmed':
+            flow('actor')
+        elif parts[-1] == 'execution':
+            w, ev = parts[2], data.get('event')
+            if ev == 'awaiting_vote':
+                comp(w, 'waiting for voter confirmation')
+            elif ev == 'awaiting_dispatcher':
+                comp(w, 'voter confirmed: plan sent to dispatcher')
+            elif ev == 'start':
+                comp(w, 'dispatcher confirmed: plan handed to actor nodes', 'ok')
+            elif ev == 'end':
+                st = data.get('status')
+                if st == 'aborted':
+                    comp(w, f'execution aborted: {data.get("reason")}', 'warn')
+                elif st == 'success':
+                    comp(w, 'plan executed: success, waiting for next input task', 'ok')
+                elif st == 'failed':
+                    comp(w, f'execution failed at T{data.get("step", 0):02d}', 'fail')
+            if w in (TRACK_WORKER, 'local'):   # the actor nodes are simulated by the tracked worker
+                if ev == 'running':
+                    a = data['action']
+                    comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})')
+                elif ev == 'failed':
+                    comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
+                elif ev == 'world':
+                    c = data['change']
+                    comp('actor', f'world changed: {c[0]}[{c[1]}] = {c[2]}', 'warn')
+                elif ev == 'end':
+                    st = data.get('status')
+                    comp('actor', {'success': 'plan executed: success',
+                                   'aborted': f'aborted: {data.get("reason")}',
+                                   'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
+                         'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
+        elif topic == TOPIC_VOTER_EVENTS:
+            ev, rid = data.get('event'), _short(data.get('request_id'))
+            n = len(data.get('expected', []))
+            msg, level = {
+                'waiting': (f'…{rid}: waiting for hash sets', 'info'),
+                'received': (f'…{rid}: received hash set {len(data.get("received", []))}/{n}', 'info'),
+                'checking': (f'…{rid}: matching {data["history"][-1]["message"]}', 'info'),
+                'confirmed': (f'…{rid}: plan confirmed, workers notified', 'ok'),
+                'rejected': (f'…{rid}: rejected ({data.get("reason")})', 'fail'),
+                'incomplete': (f'…{rid}: incomplete ({data.get("reason")})', 'fail'),
+                'no_plan': (f'…{rid}: agreed, no plan exists', 'ok'),
+                'discarded': (f'…{rid}: hash sets discarded (node failure)', 'warn'),
+            }.get(ev, (ev, 'info'))
+            comp('voter', msg, level)
+        elif topic == TOPIC_VOTER_ONLINE and data == 'offline':
+            comp('voter', 'offline', 'fail')
+        elif topic == TOPIC_RULE_CHECK:
+            ev, last = data.get('event'), data['history'][-1]['message']
+            if ev == 'passed':
+                flow('actor')
+                comp('dispatcher', 'rule check passed: plan confirmed to actor nodes', 'ok')
+            elif ev == 'failed':
+                comp('dispatcher', f'rule violated, plan discarded: {last}', 'fail')
+            elif ev == 'checking':
+                comp('dispatcher', f'rule check: {last}')
+            elif ev == 'received':
+                comp('dispatcher', 'rule check: confirmed plan received from workers')
+            elif ev == 'discarded':
+                comp('dispatcher', 'rule check aborted (node failure)', 'warn')
+        elif topic == 'dispatcher/status':
+            st = data.get('state')
+            if st in ('idle', 'finished', 'stopped', 'waiting', 'suspended', 'offline'):
+                m = data.get('message') or ''
+                comp('dispatcher', m if m.startswith(st) else f'{st}: {m}'.rstrip(': '),
+                     {'finished': 'ok', 'stopped': 'idle', 'idle': 'idle', 'suspended': 'warn',
+                      'offline': 'fail'}.get(st, 'info'))
+        elif topic == TOPIC_NODE_FAILURE:
+            node = data.get('node', '?')
+            flow('monitor', 'failure')
+            comp('monitor', f'{node}: no heartbeat for {data.get("timeout_s", "?")} s: '
+                 f'restart signal sent, node failure broadcast', 'fail')
+            comp('voter', 'suspended: discarding hash sets, restarting', 'warn')
+            comp('dispatcher', 'suspended: sends nothing', 'warn')
+            for w in DIAGRAM_WORKERS:
+                if w == node:
+                    comp(w, 'failed: restart signal received', 'fail')
+                else:
+                    comp(w, 'suspended: reset, execution cancelled', 'warn')
+        elif topic == TOPIC_SYSTEM_READY:
+            comp('voter', 'restarted: system ready broadcast', 'ok')
+            if self.comps['dispatcher']['level'] == 'warn':
+                comp('dispatcher', 'resumed after system ready', 'info')
+            for w in DIAGRAM_WORKERS:
+                if self.comps[w]['level'] == 'warn':
+                    comp(w, 'resumed after system ready', 'info')
+        elif topic == 'sead/monitor/worker_recovered':
+            comp('monitor', f'{data["worker_id"]} recovered: heartbeat resumed', 'ok')
+            comp(data['worker_id'], 'restarted: back online', 'ok')
+        elif len(parts) == 4 and parts[3] == 'heartbeat':
+            flow('monitor', 'heartbeat')
+        elif len(parts) == 4 and parts[3] == 'status' and data == 'offline':
+            comp(parts[2], 'offline: process exited, container restarting', 'fail')
+        elif len(parts) == 4 and parts[3] == 'fault' and data in TEST_CASES:
+            comp(parts[2], TEST_CASES[data].node_status or f'test case {data}', 'fail')
+
+    # --- snapshots for the UI ------------------------------------------------------
+
+    def connected(self):
+        return MQTT_STATE['connected'] if self.live else True
+
+    def mqtt_snapshot(self):
+        return MQTT_STATE if self.live else {'enabled': True, 'connected': True, 'replay': True}
+
+    def config_snapshot(self):
+        return dict(self.config, demo_delays=DEMO)
+
+    def view(self, request_id):
+        """Everything the UI shows for one request: the input (scenario, initial
+        state) and the tracked worker's answer (plan, hashes, tree)."""
+        result = self.tracked.get(request_id)
+        if result is None:
+            return None
+        task = self.requests.get(request_id)
+        scenario = result.get('scenario')
+        if task is None and scenario in sead_htn.SCENARIOS:
+            # input_task sent before this web server started: the scenario
+            # definition is deterministic, so rebuild the same input.
+            task = make_input_task(request_id, scenario, result.get('source'))
+        sc = sead_htn.SCENARIOS.get(scenario, {})
+        return {
+            'request_id': request_id,
+            'source': result.get('source') or (task or {}).get('source'),
+            'worker_id': result['worker_id'],
+            'scenario': scenario,
+            'title': sc.get('title', scenario),
+            'mission': (task or {}).get('mission', []),
+            'state': (task or {}).get('state', {}),
+            'events': sc.get('events', []),
+            'success': result['success'],
+            'plan': result['plan'],
+            'hashes': result['hashes'],
+            'tree': result['tree'],
+            'planning_ms': result.get('planning_ms'),
+            'execution': list(self.execs.get(request_id, [])),
+            'vote': self.votes.get(request_id),
+            'rule_check': self.rulechecks.get(request_id),
+        }
+
+    def workers_list(self, now):
+        return [{'id': wid, 'status': w['status'], 'monitor': w['monitor'],
+                 'seq': (w['last'] or {}).get('seq') if isinstance(w['last'], dict) else None,
+                 'uptime_s': (w['last'] or {}).get('uptime_s') if isinstance(w['last'], dict) else None,
+                 'age_s': round(now - w['seen'], 1) if w['seen'] else None}
+                for wid, w in sorted(self.workers.items())]
+
+    def tests_snapshot(self, workers):
+        run = self.test
+        case = TEST_CASES.get(run['case'])
+        out = {'cases': [c.info() for c in TEST_CASES.values()], 'run': None,
+               'busy': False, 'monitor_timeout': MONITOR_TIMEOUT}
+        if case:
+            label, level = case.phases.get(run['phase'], (run['phase'], 'info'))
+            target = next((w for w in workers if w['id'] == case.worker), None)
+            out['busy'] = run['phase'] in case.busy_phases
+            out['run'] = dict(run, title=case.title, worker=case.worker, label=label,
+                              level=level, busy=out['busy'],
+                              progress=case.progress(run['phase'], target))
+        return out
+
+    def workers_snapshot(self, now=None):
+        now = now if now is not None else (time.time() if self.live else self.now)
+        workers = self.workers_list(now)
+        return {'mqtt': self.mqtt_snapshot(),
+                'workers': workers,
+                'dispatcher': self.dispatcher_snapshot(),
+                'voter': self.voter_online,
+                'system': self.system,
+                'config': self.config_snapshot(),
+                'rule_set': self.ruleset,
+                'tests': self.tests_snapshot(workers),
+                'tracked': {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] or not self.live
+                            else 'local', 'latest': self.latest}}
+
+    def dispatcher_snapshot(self):
+        st = self.dispatcher
+        if not isinstance(st, dict):
+            return None
+        st = dict(st)
+        sent = [d['request_id'] for d in st.get('dispatched', [])]
+        st['responses'] = {r: self.results.get(r, {}) for r in sent}
+        st['votes'] = {r: (self.votes.get(r) or {}).get('state') for r in sent}
+        st['rules'] = {r: (self.rulechecks.get(r) or {}).get('state') for r in sent}
+        return st
+
+    def diagram_snapshot(self, now=None):
+        now = now if now is not None else (time.time() if self.live else self.now)
+        comps = {k: dict(v) for k, v in self.comps.items()}
+        # the monitor only publishes on failure/recovery: in between, show what it watches
+        m = comps['monitor']
+        if now - m['ts'] > 6 and self.connected():
+            ages = {w: (now - self.workers[w]['seen'])
+                    if w in self.workers and self.workers[w]['seen'] else None
+                    for w in DIAGRAM_WORKERS}
+            late = {w: a for w, a in ages.items() if a is None or a > 2}
+            if late:
+                w, a = next(iter(late.items()))
+                m.update(msg=f'{w}: no heartbeat for {a:.1f} s (timer {MONITOR_TIMEOUT:g} s)'
+                         if a is not None else f'{w}: no heartbeat seen yet', level='warn')
+            else:
+                m.update(msg=f'watching {len(ages)} workers: heartbeats OK, timers reset', level='ok')
+        return {'components': comps,
+                'flows': {k: {'age': round(now - v['ts'], 2), 'kind': v['kind']}
+                          for k, v in self.flows.items()},
+                'system': {'state': self.system['state'], 'failed_node': self.system['failed_node']},
+                'mqtt': self.mqtt_snapshot(), 'demo': self.config.get('demo'),
+                'track_worker': TRACK_WORKER, 'workers': DIAGRAM_WORKERS,
+                'system_port': SYSTEM_PUBLIC_PORT, 'main_port': MAIN_PUBLIC_PORT,
+                'now': now}
+
+
+LIVE = UIState(live=True)
+
+
+###############################################################################
+# Message journal and markers (start points for the replay)
+
+JOURNAL = {'offset': 0, 'items': []}    # items: (ts, topic, payload); index = offset + i
+MARKERS = []                             # {'id', 'kind', 'title', 'ts', 'index', 'base'}
+MAX_JOURNAL = int(os.environ.get('REPLAY_JOURNAL', '50000'))
+MAX_MARKERS = 30
+_marker_ids = iter(range(1, 10 ** 9))
+
+
+def _marker_for(topic, data):
+    """(kind, title) if this message starts something worth replaying."""
+    if topic == TOPIC_INPUT_TASK and isinstance(data, dict) and data.get('source') in ('web', 'local'):
+        return 'scenario', f'Scenario run: {data.get("title", data.get("scenario"))}'
+    if topic == 'dispatcher/status' and isinstance(data, dict) \
+            and data.get('state') in ('waiting', 'running') and data.get('run_id'):
+        prev = LIVE.dispatcher if isinstance(LIVE.dispatcher, dict) else {}
+        if prev.get('run_id') != data['run_id']:
+            return 'dispatcher', f'Dispatcher run {data["run_id"]}'
+    parts = topic.split('/')
+    if len(parts) == 4 and parts[3] == 'fault' and data in TEST_CASES:
+        return 'test', f'Test case: {TEST_CASES[data].title} ({parts[2]})'
+    return None
+
+
+def ingest(topic, payload, ts=None):
+    """Every message: journal it (with a marker if it starts a run), then
+    update the live UI state."""
+    ts = ts or time.time()
+    if isinstance(payload, str):
+        payload = payload.encode()
     with LOCK:
-        events = EXECS.get(ev['request_id'], [])
-    _put(EXECS, ev['request_id'], events + [ev])
-    broadcast('exec', ev)
+        mark = _marker_for(topic, _parse(payload))
+        index = JOURNAL['offset'] + len(JOURNAL['items'])
+        if mark:
+            MARKERS.append({'id': next(_marker_ids), 'kind': mark[0], 'title': mark[1],
+                            'ts': ts, 'index': index, 'base': LIVE.clone()})
+            del MARKERS[:-MAX_MARKERS]
+        JOURNAL['items'].append((ts, topic, payload))
+        drop = len(JOURNAL['items']) - MAX_JOURNAL
+        if drop > 0:
+            del JOURNAL['items'][:drop]
+            JOURNAL['offset'] += drop
+            MARKERS[:] = [m for m in MARKERS if m['index'] >= JOURNAL['offset']]
+        LIVE.apply(topic, payload, ts)
 
+
+def describe(topic, payload):
+    """One line for the replay bar: what this message is."""
+    d = _parse(payload)
+    parts = topic.split('/')
+    try:
+        if topic == TOPIC_INPUT_TASK:
+            who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
+            return f'{who} → workers: input task {d["scenario"]} ({d["request_id"]})'
+        if topic == TOPIC_PLAN_RESULT:
+            return (f'{d["worker_id"]} → voter: hash set, {len(d["plan"])} tasks'
+                    if d['success'] else f'{d["worker_id"]} → voter: no plan found')
+        if topic == TOPIC_VOTER_EVENTS:
+            return f'voter: {d["event"]}: {d["history"][-1]["message"]}'
+        if topic == TOPIC_VOTER_CONFIRMED:
+            return f'voter → workers: plan confirmed ({d["request_id"]})'
+        if topic == 'worker_plan':
+            return f'{d["worker_id"]} → dispatcher: voter-confirmed plan for the rule check'
+        if topic == TOPIC_RULE_CHECK:
+            return f'dispatcher rule check: {d["event"]}: {d["history"][-1]["message"]}'
+        if topic == 'dispatcher/confirmed':
+            return f'dispatcher → workers: rules passed, execute ({d["request_id"]})'
+        if topic == 'dispatcher/status':
+            return f'dispatcher: {d.get("state")}: {d.get("message", "")}'
+        if topic == TOPIC_NODE_FAILURE:
+            return f'monitor → all: node failure {d["node"]} ({d.get("reason")})'
+        if topic == TOPIC_SYSTEM_READY:
+            return f'voter → all: system ready ({d.get("reason")})'
+        if topic == TOPIC_CONFIG:
+            return f'config: demo mode {"on" if d.get("demo") else "off"}'
+        if topic == TOPIC_VOTER_ONLINE:
+            return f'voter {d}'
+        if topic == TOPIC_RULES:
+            return 'dispatcher: rule set published'
+        if parts[:2] == ['sead', 'monitor']:
+            return f'monitor: {d["worker_id"]} {parts[2].replace("worker_", "")}'
+        if len(parts) == 4 and parts[3] == 'execution':
+            ev = d['event']
+            extra = (f' T{d["step"]:02d} {d["action"][0]}' if 'action' in d else
+                     f' {d["status"]}' if ev == 'end' else '')
+            return f'{parts[2]} execution: {ev}{extra}'
+        if len(parts) == 4 and parts[3] == 'status':
+            return f'{parts[2]}: {d}'
+        if len(parts) == 4 and parts[3] == 'fault':
+            title = TEST_CASES[d].title if d in TEST_CASES else d
+            return f'web UI → {parts[2]}: test case {title}'
+    except (KeyError, TypeError, IndexError, AttributeError):
+        pass
+    return topic
+
+
+###############################################################################
+# Replay: one shared cursor (both replay pages show the same step)
+
+FINAL_VOTES = ('confirmed', 'rejected', 'incomplete', 'no_plan', 'discarded')
+FINAL_RULES = ('passed', 'failed', 'discarded')
+STAGE_TOPICS = (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS, 'worker_plan',
+                TOPIC_RULE_CHECK, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY)
+
+
+class Stager:
+    """Finds the replay stops of a recording: the end of each stage of a
+    cycle, plus node failure and system ready in between.
+        1/5  dispatcher (or web UI) has sent the input task to the workers
+        2/5  all workers have finished planning (hash sets published)
+        3/5  voter has finished the comparison (final verdict)
+        4/5  all workers have sent the confirmed plan to the dispatcher
+        5/5  dispatcher has finished the rule check (before the next cycle)
+    Scans the journal incrementally; stops: [(journal index, label)]."""
+
+    def __init__(self, start):
+        self.pos = start                 # next absolute journal index to scan
+        self.stops = []
+        self.plans, self.handed, self.done = {}, {}, set()
+
+    def scan(self):
+        n = len(DIAGRAM_WORKERS)
+        off, items = JOURNAL['offset'], JOURNAL['items']
+        for i in range(max(self.pos, off), off + len(items)):
+            ts, topic, payload = items[i - off]
+            if topic not in STAGE_TOPICS:
+                continue
+            d = _parse(payload)
+            if not isinstance(d, dict):
+                continue
+            rid = d.get('request_id')
+            label = None
+            if topic == TOPIC_INPUT_TASK:
+                who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
+                label = f'1/5 {who} sent the input task to the workers: {d.get("title")} ({rid})'
+            elif topic == TOPIC_PLAN_RESULT:
+                self.plans[rid] = self.plans.get(rid, 0) + 1
+                if self.plans[rid] == n:
+                    label = f'2/5 plan calculation finished: all {n} workers sent their hash sets ({rid})'
+            elif topic == TOPIC_VOTER_EVENTS:
+                if d.get('state') in FINAL_VOTES and (rid, 'vote') not in self.done:
+                    self.done.add((rid, 'vote'))
+                    label = (f'3/5 voter finished the comparison: {d["state"]}'
+                             + (f' ({d["reason"]})' if d.get('reason') else ''))
+            elif topic == 'worker_plan':
+                self.handed[rid] = self.handed.get(rid, 0) + 1
+                if self.handed[rid] == n:
+                    label = f'4/5 all {n} workers sent the confirmed plan to the dispatcher ({rid})'
+            elif topic == TOPIC_RULE_CHECK:
+                if d.get('state') in FINAL_RULES and (rid, 'rules') not in self.done:
+                    self.done.add((rid, 'rules'))
+                    label = (f'5/5 rule check finished: {d["state"]}: '
+                             f'{d["history"][-1]["message"]} (end of the cycle)')
+            elif topic == TOPIC_NODE_FAILURE:
+                label = f'node failure: {d.get("node")} ({d.get("reason")}): system suspended'
+            elif topic == TOPIC_SYSTEM_READY:
+                label = f'system ready: {d.get("reason")}: components resume'
+            if label:
+                self.stops.append((i, label))
+        self.pos = off + len(items)
+        return self.stops
+
+
+class Replay:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.marker = None
+        self.state = None
+        self.step = 0
+        self.applied = None        # absolute journal index applied up to (inclusive)
+        self.version = 0
+
+    def _steps(self):
+        """Stops of the open recording, [(journal index, label)] (see Stager):
+        from its marker to the next recording. A test case started during a
+        scenario or dispatcher run belongs to that run and does not end it."""
+        with LOCK:
+            off, items = JOURNAL['offset'], JOURNAL['items']
+            m = self.marker
+            start = m['index'] - off
+            if start < 0:
+                return None
+            end = next((n['index'] for n in MARKERS if n['index'] > m['index']
+                        and (n['kind'] != 'test' or m['kind'] == 'test')), off + len(items))
+            stager = m.setdefault('stager', Stager(m['index']))
+            return [s for s in stager.scan() if s[0] < end]
+
+    def open(self, marker_id):
+        with LOCK:
+            m = next((m for m in MARKERS if m['id'] == marker_id), None)
+        if m is None:
+            raise KeyError(f'no recording {marker_id}')
+        with self.lock:
+            self.marker = m
+            self._goto(0)
+
+    def _goto(self, step):
+        steps = self._steps()
+        if steps is None:
+            self.marker, self.state = None, None
+            raise KeyError('recording no longer in the journal')
+        step = max(0, min(step, len(steps)))
+        target = steps[step - 1][0] if step else self.marker['index'] - 1
+        if self.state is None or self.applied is None or target < self.applied:
+            self.state = self.marker['base'].clone(keep=MAX_ENTRIES)
+            self.state.now = self.marker['ts']
+            self.applied = self.marker['index'] - 1
+        with LOCK:
+            off = JOURNAL['offset']
+            items = JOURNAL['items'][self.applied + 1 - off:target + 1 - off]
+        for ts, topic, payload in items:
+            self.state.apply(topic, payload, ts)
+        self.applied, self.step = target, step
+        self.version += 1
+
+    def move(self, delta=None, step=None):
+        with self.lock:
+            if self.marker is None:
+                raise KeyError('no recording open')
+            self._goto(step if step is not None else self.step + delta)
+
+    def cursor(self):
+        if self.marker is None:
+            return None
+        steps = self._steps() or []
+        with LOCK:
+            item = (JOURNAL['items'][self.applied - JOURNAL['offset']]
+                    if self.step and self.applied >= JOURNAL['offset'] else None)
+        label = steps[self.step - 1][1] if 0 < self.step <= len(steps) else None
+        m = self.marker
+        return {'marker': {k: m[k] for k in ('id', 'kind', 'title', 'ts')},
+                'step': self.step, 'steps': len(steps), 'version': self.version,
+                'ts': self.state.now, 't_rel': round(self.state.now - m['ts'], 2),
+                'topic': item[1] if item else None,
+                'desc': label or ('start of the recording (state just before its first message)'
+                                  if not item else describe(item[1], item[2]))}
+
+    def snapshot(self, since=None):
+        with LOCK:
+            markers = [{k: m[k] for k in ('id', 'kind', 'title', 'ts')} for m in reversed(MARKERS)]
+        with self.lock:
+            cur = self.cursor()
+            out = {'cursor': cur, 'markers': markers}
+            if cur is None or (since is not None and since == self.version):
+                return dict(out, unchanged=cur is not None)
+            st = self.state
+            return dict(out, workers=st.workers_snapshot(), view=st.view(st.latest) if st.latest else None,
+                        system=st.diagram_snapshot())
+
+
+REPLAY = Replay()
+
+
+###############################################################################
+# MQTT
 
 def run_locally(task):
-    """Offline mode (no MQTT): plan and execute in this process."""
-    result = plan_request(task, 'local')
-    store_result(result)
+    """Offline mode (no MQTT): plan and execute in this process; the results
+    go through ingest() like MQTT messages, so they can be replayed too."""
+    ingest(TOPIC_INPUT_TASK, json.dumps(task))
+    ingest(TOPIC_PLAN_RESULT, json.dumps(plan_request(task, 'local')))
+    result = LIVE.tracked[task['request_id']]
 
     def emit(event, **fields):
-        store_exec(dict(request_id=task['request_id'], worker_id='local',
-                        event=event, ts=time.time(), **fields))
+        ingest('sead/workers/local/execution',
+               json.dumps(dict(request_id=task['request_id'], worker_id='local',
+                               event=event, ts=time.time(), **fields)))
     LOCAL_EXEC['cancel'].set()
     cancel = LOCAL_EXEC['cancel'] = threading.Event()
     threading.Thread(target=execute_plan, daemon=True,
@@ -161,44 +795,7 @@ def run_locally(task):
 LOCAL_EXEC = {'cancel': threading.Event()}
 
 
-def view(request_id):
-    """Everything the UI shows for one request: the input (scenario, initial
-    state) and the tracked worker's answer (plan, hashes, tree)."""
-    with LOCK:
-        result = TRACKED.get(request_id)
-        task = REQUESTS.get(request_id)
-        execution = list(EXECS.get(request_id, []))
-        vote = VOTES.get(request_id)
-        rule_check = RULECHECKS.get(request_id)
-    if result is None:
-        return None
-    scenario = result.get('scenario')
-    if task is None and scenario in sead_htn.SCENARIOS:
-        # input_task sent before this web server started: the scenario
-        # definition is deterministic, so rebuild the same input.
-        task = make_input_task(request_id, scenario, result.get('source'))
-    sc = sead_htn.SCENARIOS.get(scenario, {})
-    return {
-        'request_id': request_id,
-        'source': result.get('source') or (task or {}).get('source'),
-        'worker_id': result['worker_id'],
-        'scenario': scenario,
-        'title': sc.get('title', scenario),
-        'mission': (task or {}).get('mission', []),
-        'state': (task or {}).get('state', {}),
-        'events': sc.get('events', []),
-        'success': result['success'],
-        'plan': result['plan'],
-        'hashes': result['hashes'],
-        'tree': result['tree'],
-        'planning_ms': result.get('planning_ms'),
-        'execution': execution,
-        'vote': vote,
-        'rule_check': rule_check,
-    }
-
-
-def start_worker_monitor():
+def start_mqtt():
     host = os.environ.get('MQTT_HOST')
     if not host or mqtt is None:
         return
@@ -210,10 +807,12 @@ def start_worker_monitor():
     def on_connect(c, userdata, flags, reason_code, properties):
         MQTT_STATE['connected'] = not reason_code.is_failure
         c.subscribe([('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
+                     ('sead/workers/+/fault', 1),
                      ('sead/monitor/+', 1), ('dispatcher/status', 1),
                      (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
                      (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
-                     (TOPIC_VOTER_ONLINE, 1), (TOPIC_NODE_FAILURE, 1),
+                     (TOPIC_VOTER_ONLINE, 1), (TOPIC_VOTER_CONFIRMED, 1),
+                     (TOPIC_NODE_FAILURE, 1),
                      (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
                      ('worker_plan', 1), ('dispatcher/confirmed', 1),
                      (TOPIC_RULES, 1)])
@@ -222,109 +821,7 @@ def start_worker_monitor():
         MQTT_STATE['connected'] = False
 
     def on_message(c, userdata, msg):
-        try:
-            diagram_update(msg.topic, msg.payload)
-        except (KeyError, TypeError, IndexError, AttributeError):
-            pass
-        if msg.topic in ('worker_plan', 'dispatcher/confirmed'):
-            return                         # only used by the architecture diagram
-        if msg.topic in (TOPIC_RULE_CHECK, TOPIC_RULES):
-            try:
-                data = json.loads(msg.payload)
-            except ValueError:
-                return
-            if msg.topic == TOPIC_RULES:
-                RULESET['pairs'] = data
-            else:
-                _put(RULECHECKS, data['request_id'], data)
-                broadcast('rule', data)
-            return
-        if msg.topic == TOPIC_CONFIG:
-            try:
-                apply_config(msg.payload)
-            except ValueError:
-                return
-            broadcast('config', config_snapshot())
-            return
-        if msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY):
-            try:
-                data = json.loads(msg.payload)
-            except ValueError:
-                return
-            if msg.topic == TOPIC_NODE_FAILURE:
-                node = data.get('node', '?')
-                w = WORKERS.setdefault(node, {'status': None, 'last': None,
-                                              'seen': None, 'monitor': None})
-                w['monitor'] = 'failed'
-                if node == FAULT_WORKER:
-                    fault_phase('detected', f'monitor: no heartbeat for {MONITOR_TIMEOUT:g} s -> '
-                                f'restart signal + node failure broadcast')
-                system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
-                             f'restart signal sent, all components suspended', node)
-            else:
-                if FAULT['phase'] in ('detected', 'restarting'):
-                    fault_phase(None, 'voter restarted: system ready, components resume')
-                system_event('ready', f'system ready: {data.get("reason")}; resuming')
-            return
-        if msg.topic == TOPIC_VOTER_ONLINE:
-            VOTER['online'] = msg.payload.decode()
-            return
-        if msg.topic == TOPIC_VOTER_EVENTS:
-            try:
-                vote = json.loads(msg.payload)
-            except ValueError:
-                return
-            _put(VOTES, vote['request_id'], vote)
-            broadcast('vote', vote)
-            return
-        if msg.topic in ('dispatcher/status', TOPIC_PLAN_RESULT, TOPIC_INPUT_TASK):
-            try:
-                data = json.loads(msg.payload)
-            except ValueError:
-                return
-            if msg.topic == 'dispatcher/status':
-                DISPATCHER['status'] = data
-            elif msg.topic == TOPIC_INPUT_TASK:
-                _put(REQUESTS, data['request_id'], data)
-            else:
-                store_result(data)
-            return
-        parts = msg.topic.split('/')
-        if parts[-1] == 'execution':       # sead/workers/<id>/execution
-            if parts[2] == TRACK_WORKER:
-                try:
-                    store_exec(json.loads(msg.payload))
-                except (ValueError, KeyError):
-                    pass
-            return
-        if parts[1] == 'monitor':          # sead/monitor/worker_failed|recovered
-            try:
-                ev = json.loads(msg.payload)
-            except ValueError:
-                return
-            w = WORKERS.setdefault(ev['worker_id'], {'status': None, 'last': None,
-                                                     'seen': None, 'monitor': None})
-            w['monitor'] = 'failed' if parts[2] == 'worker_failed' else 'ok'
-            if parts[2] == 'worker_recovered':
-                if ev['worker_id'] == FAULT_WORKER and FAULT['phase'] != 'idle':
-                    fault_phase('recovered', f'{FAULT_WORKER} back: heartbeat resumed (seq 0)')
-                system_event(SYSTEM['state'], f'{ev["worker_id"]} recovered: heartbeat resumed')
-            return
-        _, _, wid, kind = parts
-        w = WORKERS.setdefault(wid, {'status': None, 'last': None, 'seen': None,
-                                     'monitor': None})
-        if kind == 'status':
-            w['status'] = msg.payload.decode()
-            if (wid == FAULT_WORKER and w['status'] == 'offline'
-                    and FAULT['phase'] in ('hung', 'detected')):
-                fault_phase('restarting', f'{wid} exited; Docker restarts the container')
-        elif kind == 'heartbeat':
-            try:
-                w['last'] = json.loads(msg.payload)
-            except ValueError:
-                return
-            w['seen'] = time.time()
-            w['status'] = 'online'
+        ingest(msg.topic, msg.payload)
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
@@ -334,237 +831,58 @@ def start_worker_monitor():
     client.loop_start()
 
 
-def config_snapshot():
-    return dict(CONFIG, demo_delays=DEMO)
-
-
-###############################################################################
-# Architecture diagram (/system): one status message per component, updated
-# from the MQTT traffic, plus the time of the last message on every arrow.
-
-DIAGRAM_WORKERS = [w.strip() for w in os.environ.get(
-    'EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',') if w.strip()]
-_IDLE = {'dispatcher': 'idle: waiting for start', 'monitor': 'waiting for heartbeats',
-         'voter': 'ready: waiting for hash sets', 'actor': 'idle: no plan to execute'}
-COMPS = {name: {'msg': _IDLE.get(name, 'idle: waiting for input task'), 'level': 'idle', 'ts': 0}
-         for name in list(_IDLE) + DIAGRAM_WORKERS}
-FLOWS = {}                   # arrow -> {'ts', 'kind'}
-
-
-def comp(name, msg, level='info'):
-    COMPS[name] = {'msg': msg, 'level': level, 'ts': time.time()}
-
-
-def flow(name, kind='msg'):
-    f = FLOWS.get(name)
-    if kind == 'heartbeat' and f and f['kind'] == 'failure' and time.time() - f['ts'] < 3:
-        return                             # keep the failure flash visible
-    FLOWS[name] = {'ts': time.time(), 'kind': kind}
-
-
-def _short(rid):
-    return str(rid)[-6:]
-
-
-def diagram_update(topic, payload):
-    """Derive the components' current activity from one MQTT message."""
-    try:
-        data = json.loads(payload)
-    except ValueError:
-        data = payload.decode(errors='replace')
-    parts = topic.split('/')
-
-    if topic == TOPIC_INPUT_TASK:
-        flow('input')
-        if data.get('source') == 'dispatcher':
-            comp('dispatcher', f'sent input task: {data.get("title")} (…{_short(data["request_id"])})')
-        for w in DIAGRAM_WORKERS:
-            if COMPS[w]['level'] not in ('fail', 'warn'):
-                comp(w, f'received input task {data.get("scenario")}: planning')
-    elif topic == TOPIC_PLAN_RESULT:
-        flow('plan')
-        n = len(data.get('plan', []))
-        comp(data['worker_id'], f'planned: {n} tasks, hash set sent to voter'
-             if data.get('success') else 'planned: no plan found, sent to voter')
-    elif topic == 'worker_plan':
-        flow('plan')
-    elif topic == 'dispatcher/confirmed':
-        flow('actor')
-    elif parts[-1] == 'execution':
-        w, ev = parts[2], data.get('event')
-        if ev == 'awaiting_vote':
-            comp(w, 'waiting for voter confirmation')
-        elif ev == 'awaiting_dispatcher':
-            comp(w, 'voter confirmed: plan sent to dispatcher')
-        elif ev == 'start':
-            comp(w, 'dispatcher confirmed: plan handed to actor nodes', 'ok')
-        elif ev == 'end':
-            st = data.get('status')
-            if st == 'aborted':
-                comp(w, f'execution aborted: {data.get("reason")}', 'warn')
-            elif st == 'success':
-                comp(w, 'plan executed: success, waiting for next input task', 'ok')
-            elif st == 'failed':
-                comp(w, f'execution failed at T{data.get("step", 0):02d}', 'fail')
-        if w == TRACK_WORKER:              # the actor nodes are simulated by the tracked worker
-            if ev == 'running':
-                a = data['action']
-                comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})', 'info')
-            elif ev == 'failed':
-                comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
-            elif ev == 'world':
-                comp('actor', f'world changed: {data["change"][0]}[{data["change"][1]}] = {data["change"][2]}', 'warn')
-            elif ev == 'end':
-                st = data.get('status')
-                comp('actor', {'success': 'plan executed: success', 'aborted': f'aborted: {data.get("reason")}',
-                               'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
-                     'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
-    elif topic == TOPIC_VOTER_EVENTS:
-        ev, rid = data.get('event'), _short(data.get('request_id'))
-        n = len(data.get('expected', []))
-        msg, level = {
-            'waiting': (f'…{rid}: waiting for hash sets', 'info'),
-            'received': (f'…{rid}: received hash set {len(data.get("received", []))}/{n}', 'info'),
-            'checking': (f'…{rid}: matching {data["history"][-1]["message"]}', 'info'),
-            'confirmed': (f'…{rid}: plan confirmed, workers notified', 'ok'),
-            'rejected': (f'…{rid}: rejected ({data.get("reason")})', 'fail'),
-            'incomplete': (f'…{rid}: incomplete ({data.get("reason")})', 'fail'),
-            'no_plan': (f'…{rid}: agreed, no plan exists', 'ok'),
-            'discarded': (f'…{rid}: hash sets discarded (node failure)', 'warn'),
-        }.get(ev, (ev, 'info'))
-        comp('voter', msg, level)
-    elif topic == TOPIC_VOTER_ONLINE and data == 'offline':
-        comp('voter', 'offline', 'fail')
-    elif topic == TOPIC_RULE_CHECK:
-        ev, last = data.get('event'), data['history'][-1]['message']
-        if ev == 'passed':
-            flow('actor')
-            comp('dispatcher', 'rule check passed: plan confirmed to actor nodes', 'ok')
-        elif ev == 'failed':
-            comp('dispatcher', f'rule violated, plan discarded: {last}', 'fail')
-        elif ev == 'checking':
-            comp('dispatcher', f'rule check: {last}')
-        elif ev == 'received':
-            comp('dispatcher', 'rule check: confirmed plan received from workers')
-        elif ev == 'discarded':
-            comp('dispatcher', 'rule check aborted (node failure)', 'warn')
-    elif topic == 'dispatcher/status':
-        st = data.get('state')
-        if st in ('idle', 'finished', 'stopped', 'waiting', 'suspended', 'offline'):
-            m = data.get('message') or ''
-            comp('dispatcher', m if m.startswith(st) else f'{st}: {m}'.rstrip(': '),
-                 {'finished': 'ok', 'stopped': 'idle', 'idle': 'idle', 'suspended': 'warn',
-                  'offline': 'fail'}.get(st, 'info'))
-    elif topic == TOPIC_NODE_FAILURE:
-        node = data.get('node', '?')
-        flow('monitor', 'failure')
-        comp('monitor', f'{node}: no heartbeat for {data.get("timeout_s", "?")} s: '
-             f'restart signal sent, node failure broadcast', 'fail')
-        comp('voter', 'suspended: discarding hash sets, restarting', 'warn')
-        comp('dispatcher', 'suspended: sends nothing', 'warn')
-        for w in DIAGRAM_WORKERS:
-            comp(w, 'failed: restart signal received', 'fail') if w == node else \
-                comp(w, 'suspended: reset, execution cancelled', 'warn')
-    elif topic == TOPIC_SYSTEM_READY:
-        comp('voter', 'restarted: system ready broadcast', 'ok')
-        if COMPS['dispatcher']['level'] == 'warn':
-            comp('dispatcher', 'resumed after system ready', 'info')
-        for w in DIAGRAM_WORKERS:
-            if COMPS[w]['level'] == 'warn':
-                comp(w, 'resumed after system ready', 'info')
-    elif topic == 'sead/monitor/worker_recovered':
-        comp('monitor', f'{data["worker_id"]} recovered: heartbeat resumed', 'ok')
-        comp(data['worker_id'], 'restarted: back online', 'ok')
-    elif len(parts) == 4 and parts[3] == 'heartbeat':
-        flow('monitor', 'heartbeat')
-    elif len(parts) == 4 and parts[3] == 'status' and data == 'offline':
-        comp(parts[2], 'offline: process exited, container restarting', 'fail')
-
-
-def diagram_snapshot():
-    now = time.time()
-    comps = {k: dict(v) for k, v in COMPS.items()}
-    # the monitor only publishes on failure/recovery: in between, show what it watches
-    m = comps['monitor']
-    if now - m['ts'] > 6 and MQTT_STATE['connected']:
-        ages = {w: (now - WORKERS[w]['seen']) if w in WORKERS and WORKERS[w]['seen'] else None
-                for w in DIAGRAM_WORKERS}
-        late = {w: a for w, a in ages.items() if a is None or a > 2}
-        if late:
-            w, a = next(iter(late.items()))
-            m.update(msg=f'{w}: no heartbeat for {a:.1f} s (timer {MONITOR_TIMEOUT:g} s)'
-                     if a is not None else f'{w}: no heartbeat seen yet', level='warn')
-        else:
-            m.update(msg=f'watching {len(ages)} workers: heartbeats OK, timers reset', level='ok')
-    return {'components': comps,
-            'flows': {k: {'age': round(now - v['ts'], 2), 'kind': v['kind']} for k, v in FLOWS.items()},
-            'system': {'state': SYSTEM['state'], 'failed_node': SYSTEM['failed_node']},
-            'mqtt': MQTT_STATE, 'demo': CONFIG['demo'], 'track_worker': TRACK_WORKER,
-            'workers': DIAGRAM_WORKERS, 'system_port': SYSTEM_PUBLIC_PORT,
-            'main_port': MAIN_PUBLIC_PORT}
-
-
-def workers_snapshot():
-    now = time.time()
-    return {'mqtt': MQTT_STATE,
-            'workers': [{'id': wid, 'status': w['status'], 'monitor': w['monitor'],
-                         'seq': (w['last'] or {}).get('seq'),
-                         'uptime_s': (w['last'] or {}).get('uptime_s'),
-                         'age_s': round(now - w['seen'], 1) if w['seen'] else None}
-                        for wid, w in sorted(WORKERS.items())],
-            'dispatcher': dispatcher_snapshot(),
-            'voter': VOTER['online'],
-            'system': SYSTEM,
-            'config': config_snapshot(),
-            'rule_set': RULESET['pairs'],
-            'fault': dict(FAULT, monitor_timeout=MONITOR_TIMEOUT),
-            'tracked': {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
-                        'latest': TRACK['latest']}}
-
-
-def dispatcher_snapshot():
-    st = DISPATCHER['status']
-    if st is None:
-        return None
-    st = dict(st)
-    with LOCK:
-        st['responses'] = {d['request_id']: RESULTS.get(d['request_id'], {})
-                           for d in st.get('dispatched', [])}
-        st['votes'] = {d['request_id']: (VOTES.get(d['request_id']) or {}).get('state')
-                       for d in st.get('dispatched', [])}
-        st['rules'] = {d['request_id']: (RULECHECKS.get(d['request_id']) or {}).get('state')
-                       for d in st.get('dispatched', [])}
-    return st
-
-
 ###############################################################################
 # HTTP
 
 class Handler(BaseHTTPRequestHandler):
     root_page = 'index.html'          # what '/' serves on this port
+    replay_page = 'index.html'        # what '/replay' serves on this port
+
     def log_message(self, fmt, *args):
         pass
 
-    def _json(self, obj, code=200):
-        body = json.dumps(obj).encode()
+    def _send(self, body, ctype, code=200):
         self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-cache')
         self.end_headers()
         self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(json.dumps(obj).encode(), 'application/json', code)
+
+    def _page(self, name, replay=False):
+        with open(os.path.join(HERE, name), 'rb') as f:
+            body = f.read()
+        if replay:   # same page, switched to replay mode before its own script runs
+            body = body.replace(b'<script>', b'<script>window.REPLAY = true;</script>\n'
+                                b'<script src="/replay.js" defer></script>\n<script>', 1)
+        self._send(body, 'text/html; charset=utf-8')
+
+    def _state(self, q):
+        """The UI state to answer from: live, or the replay cursor (?replay=1)."""
+        if q.get('replay'):
+            if REPLAY.state is None:
+                raise KeyError('no recording open')
+            return REPLAY.state
+        return LIVE
 
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
             if url.path == '/':
-                with open(os.path.join(HERE, self.root_page), 'rb') as f:
-                    body = f.read()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Content-Length', str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._page(self.root_page)
+            elif url.path in ('/system', '/system.html'):
+                self._page('system.html')
+            elif url.path == '/replay':
+                self._page(self.replay_page, replay=True)
+            elif url.path == '/replay/system':
+                self._page('system.html', replay=True)
+            elif url.path == '/replay.js':
+                with open(os.path.join(HERE, 'replay.js'), 'rb') as f:
+                    self._send(f.read(), 'text/javascript; charset=utf-8')
             elif url.path == '/api/scenarios':
                 self._json({
                     'scenarios': [{'key': k, 'title': s['title'],
@@ -574,21 +892,23 @@ class Handler(BaseHTTPRequestHandler):
                                    'events': s['events']}
                                   for k, s in sead_htn.SCENARIOS.items()]})
             elif url.path == '/api/view':
-                rid = q.get('request_id') or TRACK['latest']
-                v = view(rid) if rid else None
-                self._json(v if v else {'pending': True, 'request_id': rid})
-            elif url.path in ('/system', '/system.html'):
-                with open(os.path.join(HERE, 'system.html'), 'rb') as f:
-                    body = f.read()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Content-Length', str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                with LOCK:
+                    st = self._state(q)
+                    rid = q.get('request_id') or st.latest
+                    v = st.view(rid) if rid else None
+                    body = json.dumps(v if v else {'pending': True, 'request_id': rid})
+                self._send(body.encode(), 'application/json')
             elif url.path == '/api/system':
-                self._json(diagram_snapshot())
+                with LOCK:
+                    body = json.dumps(self._state(q).diagram_snapshot())
+                self._send(body.encode(), 'application/json')
             elif url.path == '/api/workers':
-                self._json(workers_snapshot())
+                with LOCK:
+                    body = json.dumps(self._state(q).workers_snapshot())
+                self._send(body.encode(), 'application/json')
+            elif url.path == '/api/replay/state':
+                since = int(q['since']) if q.get('since') not in (None, '', '-1') else None
+                self._json(REPLAY.snapshot(since))
             elif url.path == '/api/live':
                 self._live()
             else:
@@ -605,38 +925,55 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'error': 'invalid JSON'}, 400)
         if url.path == '/api/run':
             return self._run(body.get('scenario'))
+        if url.path == '/api/replay':
+            return self._replay(body)
+        if MQTT_CLIENT is None or not MQTT_STATE['connected']:
+            return self._json({'error': 'MQTT broker not connected'}, 503)
         if url.path == '/api/config':
             changes = {k: bool(body[k]) for k in CONFIG if k in body}
             if not changes:
                 return self._json({'error': f'expected one of {list(CONFIG)}'}, 400)
-            if MQTT_CLIENT is None or not MQTT_STATE['connected']:
-                return self._json({'error': 'MQTT broker not connected'}, 503)
             new = dict(CONFIG, **changes)
             MQTT_CLIENT.publish(TOPIC_CONFIG, json.dumps(new), qos=1, retain=True)
             return self._json({'ok': True, 'config': new})
-        if url.path == '/api/fault':
-            worker = body.get('worker')
-            if worker not in WORKERS:
-                return self._json({'error': f'unknown worker {worker!r}'}, 400)
-            if MQTT_CLIENT is None or not MQTT_STATE['connected']:
-                return self._json({'error': 'MQTT broker not connected'}, 503)
-            MQTT_CLIENT.publish(topic_fault(worker), 'hang', qos=1)
-            if worker == FAULT_WORKER:
-                fault_phase('hung', f'fault injected: {worker} hangs (no heartbeats, no planning)',
-                            reset=True)
-            system_event(SYSTEM['state'], f'fault injected: {worker} hangs')
-            comp(worker, 'hung (fault injected): no heartbeats, no planning', 'fail')
-            return self._json({'ok': True, 'worker': worker, 'fault': 'hang'})
+        if url.path == '/api/test_case':
+            return self._test_case(body.get('case'))
         if url.path != '/api/dispatcher':
             return self._json({'error': 'not found'}, 404)
         action = body.get('action')
         if action not in ('start', 'stop', 'loop'):
             return self._json({'error': 'action must be "start", "stop" or "loop"'}, 400)
-        if MQTT_CLIENT is None or not MQTT_STATE['connected']:
-            return self._json({'error': 'MQTT broker not connected'}, 503)
         command = action if action != 'loop' else ('loop on' if body.get('enabled') else 'loop off')
         MQTT_CLIENT.publish('dispatcher/control', command, qos=1)
         self._json({'ok': True, 'command': command})
+
+    def _test_case(self, key):
+        case = TEST_CASES.get(key)
+        if case is None:
+            return self._json({'error': f'unknown test case {key!r}'}, 400)
+        with LOCK:
+            if case.worker not in LIVE.workers:
+                return self._json({'error': f'target {case.worker} not seen yet'}, 409)
+            if LIVE.tests_snapshot([])['busy']:
+                return self._json({'error': 'a test case is still running'}, 409)
+        for topic, payload in case.commands():
+            MQTT_CLIENT.publish(topic, payload, qos=1)
+        self._json({'ok': True, 'case': key, 'worker': case.worker})
+
+    def _replay(self, body):
+        action = body.get('action')
+        try:
+            if action == 'open':
+                REPLAY.open(int(body['marker']))
+            elif action == 'step':
+                REPLAY.move(delta=int(body.get('delta', 1)))
+            elif action == 'seek':
+                REPLAY.move(step=int(body['step']))
+            else:
+                return self._json({'error': 'action must be "open", "step" or "seek"'}, 400)
+        except (KeyError, ValueError) as e:
+            return self._json({'error': str(e).strip("'")}, 400)
+        self._json({'ok': True, 'cursor': REPLAY.cursor()})
 
     def _live(self):
         """Server-Sent Events stream of the tracked worker's activity. Starts
@@ -650,10 +987,13 @@ class Handler(BaseHTTPRequestHandler):
         q = queue.Queue()
         SUBSCRIBERS.add(q)
         try:
-            latest = TRACK['latest']
-            self._sse('hello', {'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
-                                'view': view(latest) if latest else None,
-                                'system': SYSTEM, 'config': config_snapshot()})
+            with LOCK:
+                hello = json.dumps({
+                    'worker_id': TRACK_WORKER if MQTT_STATE['enabled'] else 'local',
+                    'view': LIVE.view(LIVE.latest) if LIVE.latest else None,
+                    'system': LIVE.system, 'config': LIVE.config_snapshot()})
+            self.wfile.write(f'event: hello\ndata: {hello}\n\n'.encode())
+            self.wfile.flush()
             while True:
                 try:
                     event, data = q.get(timeout=15)
@@ -677,13 +1017,13 @@ class Handler(BaseHTTPRequestHandler):
         if key not in sead_htn.SCENARIOS:
             return self._json({'error': f'unknown scenario {key!r}'}, 400)
         request_id = f'web-{int(time.time() * 1000)}'
-        task = make_input_task(request_id, key, 'web')
-        _put(REQUESTS, request_id, task)
         if not MQTT_STATE['enabled']:
+            task = make_input_task(request_id, key, 'local')
             self._json({'request_id': request_id, 'worker_id': 'local'})
             return run_locally(task)
         if MQTT_CLIENT is None or not MQTT_STATE['connected']:
             return self._json({'error': 'MQTT broker not connected'}, 503)
+        task = make_input_task(request_id, key, 'web')
         MQTT_CLIENT.publish(TOPIC_INPUT_TASK, json.dumps(task), qos=1)
         self._json({'request_id': request_id, 'worker_id': TRACK_WORKER})
 
@@ -691,12 +1031,13 @@ class Handler(BaseHTTPRequestHandler):
 class SystemHandler(Handler):
     """Second port: '/' is the live architecture diagram (same API)."""
     root_page = 'system.html'
+    replay_page = 'system.html'
 
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     host = os.environ.get('HOST', '127.0.0.1')
-    start_worker_monitor()
+    start_mqtt()
     sys_server = ThreadingHTTPServer((host, SYSTEM_PORT), SystemHandler)
     threading.Thread(target=sys_server.serve_forever, daemon=True).start()
     print(f'system diagram on http://{host}:{SYSTEM_PORT}', flush=True)

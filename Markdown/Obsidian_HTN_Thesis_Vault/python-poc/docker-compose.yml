@@ -99,7 +99,7 @@ services:
     environment:
       HOST: 0.0.0.0
       MQTT_HOST: mosquitto
-      FAULT_WORKER: worker-2       # target of the fault-injection panel
+      TEST_WORKER: worker-2        # target worker of the test cases (test_cases.py)
       MONITOR_TIMEOUT: "5.0"       # keep equal to the monitor's (shown in the panel)
       SYSTEM_PORT: "8001"          # diagram page, inside the container
       SYSTEM_PUBLIC_PORT: ${SYSTEM_WEB_PORT:-8001}   # same as the host port below
