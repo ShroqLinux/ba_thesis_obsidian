@@ -17,8 +17,10 @@ scenario run, dispatcher run and test case start sets a marker in it; a
 recording runs from its marker to the next one (a test case started during
 a run stays part of that run). The replay pages rebuild the UI state at the end of each stage of a cycle
 (input task sent, planning finished, voter verdict, plans handed to the
-dispatcher, rule check finished; see Stager), stepping in both directions. Replay only: the live system is
-never paused or changed by it.
+dispatcher, rule check finished; see Stager), stepping in both directions.
+A test case recording instead stops at every step of the test case, from its
+start until the system is back to normal (see TestStager). Replay only: the
+live system is never paused or changed by it.
 
 Endpoints:
     GET  /                        the UI (index.html)
@@ -731,6 +733,53 @@ class Stager:
         return self.stops
 
 
+class TestStager:
+    """Stops of a test case recording: every step of the test case (each
+    entry of its log in the Test cases panel: the start, every phase change
+    and every observation), from its start until it has finished, i.e. the
+    first phase outside its busy phases (recovered, completed, ended, ...:
+    the system is back to normal). The recording ends there.
+    Same interface as Stager."""
+
+    def __init__(self, start, case_key):
+        self.start = start
+        self.pos = start                 # next absolute journal index to scan
+        self.stops = []
+        self.case = TEST_CASES.get(case_key)
+        self.run = {'phase': 'idle'}
+        self.done = self.case is None
+
+    def scan(self):
+        if self.done:
+            return self.stops
+        case = self.case
+        off, items = JOURNAL['offset'], JOURNAL['items']
+        for i in range(max(self.pos, off), off + len(items)):
+            self.pos = i + 1
+            ts, topic, payload = items[i - off]
+            data = _parse(payload)
+            try:
+                change = case.observe(topic, data, self.run)
+            except (KeyError, TypeError, IndexError, AttributeError, ValueError):
+                continue
+            if not change:
+                continue
+            phase, message, starts = change
+            if starts:
+                if i != self.start:      # the next run of this test case: a new recording
+                    self.done = True
+                    break
+                self.run = {'phase': phase, 'request_id': data.get('request_id')}
+            elif phase:
+                self.run = dict(self.run, phase=phase)
+            label = case.phases.get(self.run['phase'], (self.run['phase'],))[0]
+            self.stops.append((i, f'{len(self.stops) + 1}. {label}: {message}'))
+            if self.run['phase'] not in case.busy_phases:
+                self.done = True         # finished: the system is back to normal
+                break
+        return self.stops
+
+
 class Replay:
     def __init__(self):
         self.lock = threading.Lock()
@@ -749,16 +798,28 @@ class Replay:
     def _steps(self):
         """Stops of the open recording, [(journal index, label)] (see Stager):
         from its marker to the next recording. A test case started during a
-        scenario or dispatcher run belongs to that run and does not end it."""
+        scenario or dispatcher run belongs to that run and does not end it.
+        A test case recording has the stops of its test case (see TestStager)
+        and ends when the test case has finished."""
         with LOCK:
             off, items = JOURNAL['offset'], JOURNAL['items']
             m = self.marker
             start = m['index'] - off
             if start < 0:
                 return None
-            end = next((n['index'] for n in MARKERS if n['index'] > m['index']
-                        and (n['kind'] != 'test' or m['kind'] == 'test')), off + len(items))
-            stager = m.setdefault('stager', Stager(m['index']))
+            if m['kind'] == 'test':      # ends where its test case has finished (TestStager)
+                end = off + len(items)
+            else:
+                end = next((n['index'] for n in MARKERS if n['index'] > m['index']
+                            and n['kind'] != 'test'), off + len(items))
+            if 'stager' not in m:
+                if m['kind'] == 'test':
+                    first = _parse(items[start][2]) if start < len(items) else {}
+                    m['stager'] = TestStager(m['index'], first.get('case')
+                                             if isinstance(first, dict) else None)
+                else:
+                    m['stager'] = Stager(m['index'])
+            stager = m['stager']
             return [s for s in stager.scan() if s[0] < end]
 
     def open(self, marker_id):

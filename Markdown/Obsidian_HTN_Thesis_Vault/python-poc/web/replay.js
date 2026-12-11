@@ -2,7 +2,9 @@
 // /replay/system). The cursor lives in the web server, so every open replay
 // page shows the same step. Each page defines window.onReplayState(state),
 // called whenever the stop changes, with the UI state at that stop (the end
-// of a stage of a cycle, see Stager in server.py):
+// of a stage of a cycle, see Stager in server.py; in a test case recording:
+// each step of the test case until the system is back to normal, see
+// TestStager):
 //   {cursor, markers, workers, view, system}
 (function () {
   const css = `
