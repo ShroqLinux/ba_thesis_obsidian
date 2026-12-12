@@ -35,6 +35,8 @@ Topics:
                          {request_id, confirmed_plan}; the workers start
                          executing on it (nothing is sent for other verdicts)
     out  voter/online    "online" / "offline", retained (offline = last will)
+    out  sead/activity/voter  JSON, retained: what the voter is doing (see
+                         protocol.Activity), published on every change
 
 Environment:
     MQTT_HOST         broker host                        (default: localhost)
@@ -55,7 +57,8 @@ import paho.mqtt.client as mqtt
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
                       TOPIC_VOTER_ONLINE, TOPIC_VOTER_CONFIRMED, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY,
-                      TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo, TOPIC_RESET, reset_exit)
+                      TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo, TOPIC_RESET, reset_exit,
+                      Activity)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -138,6 +141,7 @@ class Voter:
         self.suspended = False
         self.failed = set()      # failed nodes: suspended until each one is ready
         self.generation = 0      # bumped by node failures (stops a running reveal)
+        self.activity = Activity(client, 'voter')
 
     # --- node failure: suspend, discard, clear; resume on ready ------------------
 
@@ -155,6 +159,10 @@ class Voter:
             self.requests = {}
             log(f'node failure of {node}: suspended, discarded {len(discarded)} '
                 f'undecided request(s), state cleared; waiting for ready from {node}')
+            held = (f'discarded the hash sets of {len(discarded)} request(s)' if discarded
+                    else 'no hash sets held')
+            self.activity('suspended', f'suspended after the node failure of {node}: {held}; '
+                          f'waiting for its ready message', failed=sorted(self.failed))
 
     def ready(self, node):
         """system/ready from a worker: resume once every failed node is ready."""
@@ -163,9 +171,13 @@ class Voter:
                 return
             self.failed.discard(node)
             if self.failed:
-                log(f'{node} ready; still waiting for {", ".join(sorted(self.failed))}')
+                rest = ", ".join(sorted(self.failed))
+                log(f'{node} ready; still waiting for {rest}')
+                self.activity('suspended', f'{node} ready; still waiting for {rest}',
+                              failed=sorted(self.failed))
                 return
             self.suspended = False
+            self.activity('idle', f'{node} ready: resumed; waiting for an input task')
         log(f'{node} ready: resuming')
 
     def _record(self, request_id, scenario=None, source=None):
@@ -261,8 +273,10 @@ class Voter:
         r.update(decided=True, state=verdict, tasks=tasks, confirmed_plan=plan)
         dissent = sorted({w for t in tasks for w in t['dissent']})
         if verdict == 'confirmed':
+            where = {w: ', '.join(t['task_id'] for t in tasks if w in t['dissent']) for w in dissent}
             r['reason'] = (f'all {len(tasks)} tasks matched' +
-                           (f'; outvoted: {", ".join(dissent)}' if dissent else ' unanimously'))
+                           (f'; outvoted: {", ".join(f"{w} ({where[w]})" for w in dissent)}'
+                            if dissent else ' unanimously'))
         elif verdict == 'rejected':
             bad = [t['task_id'] for t in tasks if not t['ok']]
             r['reason'] = (f'no majority for {", ".join(bad)}' if bad
@@ -282,6 +296,13 @@ class Voter:
         msg = {k: v for k, v in r.items() if k not in ('hash_sets', 'deadline')}
         msg['event'] = event
         self.client.publish(TOPIC_VOTER_EVENTS, json.dumps(msg), qos=1)
+        if event != 'discarded':       # reported once by node_failure
+            text = {'checking': f'comparing: {message}',
+                    'confirmed': f'confirmed: {message}; workers notified',
+                    'rejected': f'rejected: {message}',
+                    'incomplete': f'incomplete: {message}',
+                    'no_plan': message}.get(event, message)
+            self.activity(event, text, request_id=r['request_id'])
 
 
 def main():
@@ -289,6 +310,7 @@ def main():
     client.will_set(TOPIC_VOTER_ONLINE, 'offline', qos=1, retain=True)
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     voter = Voter(client)
+    started = threading.Event()
 
     def on_connect(c, userdata, flags, reason_code, properties):
         if reason_code.is_failure:
@@ -300,6 +322,9 @@ def main():
                      (TOPIC_SYSTEM_READY, 1), (TOPIC_RESET, 1),
                      (TOPIC_CONFIG, 1)])
         c.publish(TOPIC_VOTER_ONLINE, 'online', qos=1, retain=True)
+        if not started.is_set():           # first connection after the start
+            started.set()
+            voter.activity('idle', 'started: waiting for an input task')
 
     def on_message(c, userdata, msg):
         if msg.topic == TOPIC_RESET:

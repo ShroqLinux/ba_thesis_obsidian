@@ -9,6 +9,12 @@ A test case
   - follows its progress from the MQTT traffic       (observe -> phase changes)
   - may report a progress bar for a phase            (progress)
 
+Its log quotes what the components report about themselves
+(sead/activity/<node>, see protocol.Activity): "voter: hash set from
+worker-1 (6 tasks), 1/3". Only facts a component cannot know (e.g. the
+content of the input state, the method a plan used) are worded by the test
+case.
+
 The web server first announces the test case on test/case (JSON {"case",
 "action": "start" | "end", "worker", "request_id"}), then publishes its
 commands. Every MQTT message, the announcement included, is fed to
@@ -21,13 +27,10 @@ TEST_CASES at the bottom.
 
 import os
 
-from protocol import (topic_fault, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY,
-                      TOPIC_TEST, TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
-                      TOPIC_RULE_CHECK, TOPIC_MONITOR_RESTART, TOPIC_MONITOR_STATUS,
-                      TOPIC_DISPATCHER_CONTROL)
+from protocol import (topic_fault, TOPIC_TEST, TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,
+                      TOPIC_VOTER_EVENTS, TOPIC_MONITOR_RESTART, TOPIC_DISPATCHER_CONTROL)
 
 MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))
-TOPIC_RECOVERED = 'sead/monitor/worker_recovered'
 FINAL_VOTES = ('confirmed', 'rejected', 'incomplete', 'no_plan', 'discarded')
 
 
@@ -47,7 +50,6 @@ class TestCase:
     busy_phases = ()            # phases in which no test case can be started
     end_phases = ()             # phases in which the "End" button is offered
     needs_idle_dispatcher = False   # has the dispatcher send an input: no run may be active
-    node_status = ('', 'fail')  # status line + level of the target node in the system diagram
 
     def __init__(self, worker):
         self.worker = worker
@@ -102,8 +104,33 @@ class TestCase:
 
     # --- helpers for follow() ----------------------------------------------------
 
-    def _is(self, topic, kind):
-        return topic == f'sead/workers/{self.worker}/{kind}'
+    @staticmethod
+    def _report(topic, data, node=None, states=None):
+        """The activity report of a component (sead/activity/<node>), if this
+        message is one (from `node`, in one of `states`), else None."""
+        if not topic.startswith('sead/activity/') or not isinstance(data, dict):
+            return None
+        if node is not None and data.get('node') != node:
+            return None
+        if states is not None and data.get('state') not in states:
+            return None
+        return data
+
+    @staticmethod
+    def _quote(report):
+        """The log line for a component's report: its own words."""
+        return f'{report["node"]}: {report["text"]}'
+
+    def _suspension(self, r, phase, phases):
+        """Voter and dispatcher reports on the target's failure: suspended,
+        and resumed on its ready message."""
+        if r['node'] not in ('voter', 'dispatcher') or phase not in phases:
+            return None
+        if r['state'] == 'suspended' and self.worker in r['text']:
+            return None, self._quote(r), False
+        if r['text'].startswith(f'{self.worker} ready'):
+            return None, self._quote(r), False
+        return None
 
     @staticmethod
     def _rid(data, run):
@@ -134,13 +161,12 @@ class HeartbeatFailure(TestCase):
     phases = {
         'idle':       ('not run', 'ok'),
         'injected':   ('heartbeats stopped', 'warn'),
-        'detected':   ('failure detected: restart signal sent, system suspended', 'fail'),
-        'restarting': ('restarting (container)', 'fail'),
+        'detected':   ('failure detected by the monitor, system suspended', 'fail'),
+        'restarting': ('worker restarting', 'fail'),
         'recovered':  ('recovered', 'ok'),
     }
     start_phase = 'injected'
     busy_phases = ('injected', 'detected', 'restarting')
-    node_status = ('heartbeat failure (test case): no heartbeats, no planning', 'fail')
 
     @property
     def description(self):
@@ -156,18 +182,19 @@ class HeartbeatFailure(TestCase):
 
     def follow(self, topic, data, run):
         w, phase = self.worker, run['phase']
-        if topic == TOPIC_NODE_FAILURE and isinstance(data, dict) and data.get('node') == w \
-                and phase == 'injected':
-            return ('detected', f'monitor: no heartbeat for {MONITOR_TIMEOUT:g} s -> '
-                                f'restart signal + node failure broadcast', False)
-        if self._is(topic, 'status') and data == 'offline' and phase in ('injected', 'detected'):
-            return 'restarting', f'{w} exited; Docker restarts the container', False
-        if topic == TOPIC_SYSTEM_READY and isinstance(data, dict) and data.get('node') == w \
-                and phase in ('detected', 'restarting'):
-            return None, f'{w} restarted: ready sent, components resume', False
-        if topic == TOPIC_RECOVERED and isinstance(data, dict) and data.get('worker_id') == w:
-            return 'recovered', f'monitor: {w} recovered, timer restarted', False
-        return None
+        r = self._report(topic, data)
+        if r is None:
+            return None
+        node, st = r['node'], r['state']
+        if node == 'monitor' and st == 'timeout' and r.get('worker') == w and phase == 'injected':
+            return 'detected', self._quote(r), False
+        if node == w and st == 'restarting' and phase in ('injected', 'detected'):
+            return 'restarting', self._quote(r), False
+        if node == w and st == 'idle' and phase in ('detected', 'restarting'):
+            return None, self._quote(r), False          # started: ready sent
+        if node == 'monitor' and st == 'recovered' and r.get('worker') == w:
+            return 'recovered', self._quote(r), False
+        return self._suspension(r, phase, self.busy_phases)
 
     def progress(self, phase, worker):
         return self._heartbeat_progress(phase, worker, ('injected',))
@@ -199,7 +226,6 @@ class CorruptedTransmission(TestCase):
     start_phase = 'armed'
     busy_phases = ('armed', 'dispatched', 'corrupted', 'masked')
     needs_idle_dispatcher = True
-    node_status = ('corrupted transmission (test case): next hash set altered on its way', 'warn')
 
     @property
     def description(self):
@@ -216,27 +242,27 @@ class CorruptedTransmission(TestCase):
 
     def follow(self, topic, data, run):
         w, phase = self.worker, run['phase']
-        if topic == TOPIC_INPUT_TASK and self._rid(data, run):
-            return 'dispatched', f'dispatcher → workers: input task {data["scenario"]}', False
-        if self._is(topic, 'test') and isinstance(data, dict) and data.get('event') == 'corrupted':
-            return 'corrupted', f'{w}: {data["message"]}', False
-        if topic == TOPIC_PLAN_RESULT and self._rid(data, run):
-            return None, f'voter received the hash set of {data["worker_id"]}', False
         if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
             dissent = [t['task_id'] for t in data.get('tasks', []) if w in t.get('dissent', [])]
+            verdict = f'voter: {data["state"]}: {data.get("reason")}'
             if data['state'] == 'confirmed' and dissent:
-                agree = sorted({a for t in data['tasks'] if w in t['dissent'] for a in t['agree']})
-                return ('masked', f'voter: confirmed the plan of {", ".join(agree)}; deviation '
-                                  f'at {", ".join(dissent)} attributed to {w}', False)
-            return 'unexpected', f'voter: {data["state"]}: {data.get("reason")}', False
-        if topic == TOPIC_RULE_CHECK and self._rid(data, run) \
-                and data.get('event') in ('passed', 'failed'):
-            if data['state'] == 'passed' and phase == 'masked':
-                return ('completed', f'rule check passed: the correct plan is executed; '
-                                     f'monitor: no failure, no restart of {w}', False)
-            return 'unexpected', f'rule check {data["state"]}', False
-        if topic == TOPIC_NODE_FAILURE and isinstance(data, dict):
-            return 'unexpected', f'monitor: node failure of {data.get("node")}', False
+                return 'masked', verdict, False
+            return 'unexpected', verdict, False
+        r = self._report(topic, data)
+        if r is None or phase not in self.busy_phases:
+            return None
+        node, st, mine = r['node'], r['state'], self._rid(r, run)
+        if node == 'dispatcher' and st == 'sent' and mine:
+            return 'dispatched', self._quote(r), False
+        if node == w and r.get('test_fault') == self.key and mine:
+            return 'corrupted', self._quote(r), False
+        if node == 'voter' and st == 'received' and mine:
+            return None, self._quote(r), False
+        if node == 'dispatcher' and st in ('passed', 'failed') and mine:
+            return ('completed' if st == 'passed' and phase == 'masked' else 'unexpected'), \
+                self._quote(r), False
+        if node == 'monitor' and st == 'timeout':
+            return 'unexpected', self._quote(r), False
         return None
 
 
@@ -284,15 +310,11 @@ class ContradictoryState(TestCase):
             return (None, f'{data["worker_id"]}: {len(data["plan"])} tasks, '
                           f'find_radar via {method}', False)
         if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
-            if data['state'] == 'confirmed':
-                return 'confirmed', f'voter: confirmed ({data.get("reason")})', False
-            return 'unexpected', f'voter: {data["state"]}: {data.get("reason")}', False
-        if topic == TOPIC_RULE_CHECK and self._rid(data, run) \
-                and data.get('event') in ('passed', 'failed'):
-            if data['state'] == 'passed':
-                return ('undetected', 'rule check passed: the plan for the contradictory '
-                                      'state is executed', False)
-            return 'unexpected', 'rule check failed', False
+            return ('confirmed' if data['state'] == 'confirmed' else 'unexpected',
+                    f'voter: {data["state"]}: {data.get("reason")}', False)
+        r = self._report(topic, data, 'dispatcher', ('passed', 'failed'))
+        if r and self._rid(r, run) and run['phase'] in self.busy_phases:
+            return ('undetected' if r['state'] == 'passed' else 'unexpected'), self._quote(r), False
         return None
 
 
@@ -310,8 +332,8 @@ class RestartFailure(TestCase):
     phases = {
         'idle':           ('not run', 'ok'),
         'injected':       ('heartbeats stopped; every start-up will abort', 'warn'),
-        'detected':       ('failure detected: restart signal sent, system suspended', 'fail'),
-        'restarting':     ('restarting (container)', 'fail'),
+        'detected':       ('failure detected by the monitor, system suspended', 'fail'),
+        'restarting':     ('worker restarting', 'fail'),
         'restart_failed': ('restart unsuccessful: no ready message, cluster stays in standby',
                            'fail'),
         'ending':         ('fault cleared: waiting for the next start-up', 'warn'),
@@ -320,7 +342,6 @@ class RestartFailure(TestCase):
     start_phase = 'injected'
     busy_phases = ('injected', 'detected', 'restarting', 'restart_failed', 'ending')
     end_phases = ('injected', 'detected', 'restarting', 'restart_failed')
-    node_status = ('restart failure (test case): start-up aborts', 'fail')
 
     @property
     def description(self):
@@ -339,23 +360,23 @@ class RestartFailure(TestCase):
 
     def follow(self, topic, data, run):
         w, phase = self.worker, run['phase']
-        if topic == TOPIC_NODE_FAILURE and isinstance(data, dict) and data.get('node') == w \
-                and phase == 'injected':
-            return ('detected', f'monitor: no heartbeat for {MONITOR_TIMEOUT:g} s -> '
-                                f'restart signal + node failure broadcast', False)
-        if self._is(topic, 'status') and data == 'offline' and phase in ('injected', 'detected'):
-            return 'restarting', f'{w} exited; Docker restarts the container', False
-        if self._is(topic, 'test') and isinstance(data, dict) \
-                and data.get('event') == 'startup_aborted':
-            return ('restart_failed' if phase != 'ending' else None), f'{w}: {data["message"]}', False
-        if topic == TOPIC_SYSTEM_READY and isinstance(data, dict) and data.get('node') == w:
-            return None, f'{w} restarted: ready sent, components resume', False
-        if topic == TOPIC_VOTER_EVENTS and isinstance(data, dict) \
-                and data.get('state') == 'incomplete':
-            return None, f'voter: incomplete: {data.get("reason")}', False
-        if topic == TOPIC_RECOVERED and isinstance(data, dict) and data.get('worker_id') == w:
-            return 'recovered', f'monitor: {w} recovered, timer restarted', False
-        return None
+        r = self._report(topic, data)
+        if r is None:
+            return None
+        node, st = r['node'], r['state']
+        if node == 'monitor' and st == 'timeout' and r.get('worker') == w and phase == 'injected':
+            return 'detected', self._quote(r), False
+        if node == w and st == 'restarting' and phase in ('injected', 'detected'):
+            return 'restarting', self._quote(r), False
+        if node == w and st == 'start_failed' and phase in self.busy_phases:
+            return ('restart_failed' if phase != 'ending' else None), self._quote(r), False
+        if node == w and st == 'idle' and phase in self.busy_phases:
+            return None, self._quote(r), False          # started: ready sent
+        if node == 'voter' and st == 'incomplete' and phase in self.busy_phases:
+            return None, self._quote(r), False
+        if node == 'monitor' and st == 'recovered' and r.get('worker') == w:
+            return 'recovered', self._quote(r), False
+        return self._suspension(r, phase, self.busy_phases)
 
     def progress(self, phase, worker):
         return self._heartbeat_progress(phase, worker, ('injected',))
@@ -383,12 +404,11 @@ class InitFailure(TestCase):
         'dispatched': ('dispatcher sent the first input task', 'warn'),
         'blocked':    ('first voting cycle not completed; no failure detected', 'fail'),
         'ending':     ('fault cleared: completing the start-up', 'warn'),
-        'ended':      ('start-up completed: first heartbeat sent', 'ok'),
+        'ended':      ('start-up completed: the monitor times the worker', 'ok'),
     }
     busy_phases = ('started', 'hanging', 'dispatched', 'blocked', 'ending')
     end_phases = ('started', 'hanging', 'dispatched', 'blocked')
     needs_idle_dispatcher = True
-    node_status = ('init failure (test case): start-up never completes', 'fail')
 
     @property
     def description(self):
@@ -410,24 +430,26 @@ class InitFailure(TestCase):
 
     def follow(self, topic, data, run):
         w, phase = self.worker, run['phase']
-        if topic == TOPIC_MONITOR_STATUS and data == 'online':
-            return (None, 'monitor restarted: no timers; a timer starts with a worker\'s '
-                          'first heartbeat', False)
-        if self._is(topic, 'test') and isinstance(data, dict):
-            if data.get('event') == 'startup_hung':
-                return 'hanging', f'{w}: {data["message"]}', False
-            if data.get('event') == 'startup_completed':
-                return None, f'{w}: {data["message"]}', False
-        if topic == TOPIC_INPUT_TASK and self._rid(data, run):
-            return 'dispatched', f'dispatcher → workers: first input task {data["scenario"]}', False
-        if topic == TOPIC_PLAN_RESULT and self._rid(data, run):
-            return None, f'voter received the hash set of {data["worker_id"]}', False
-        if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
-            return 'blocked', f'voter: {data["state"]}: {data.get("reason")}', False
-        if topic == TOPIC_NODE_FAILURE and isinstance(data, dict):
-            return None, f'unexpected: monitor declared a node failure of {data.get("node")}', False
-        if self._is(topic, 'heartbeat') and phase == 'ending':
-            return 'ended', f'{w}: first heartbeat; the monitor starts its timer', False
+        r = self._report(topic, data)
+        if r is None or phase not in self.busy_phases:
+            return None
+        node, st, mine = r['node'], r['state'], self._rid(r, run)
+        if node == 'monitor':                           # timers: whom it watches
+            if phase == 'ending' and w in r.get('watching', []):
+                return 'ended', self._quote(r), False
+            if st == 'timeout':
+                return None, 'unexpected: ' + self._quote(r), False
+            return None, self._quote(r), False
+        if node == w and r.get('test_fault') == self.key and st == 'starting':
+            return 'hanging', self._quote(r), False
+        if node == w and st in ('restarting', 'idle'):
+            return None, self._quote(r), False
+        if node == 'dispatcher' and st == 'sent' and mine:
+            return 'dispatched', self._quote(r), False
+        if node == 'voter' and mine and st in FINAL_VOTES:
+            return 'blocked', self._quote(r), False
+        if node == 'voter' and mine:
+            return None, self._quote(r), False
         return None
 
 

@@ -12,7 +12,9 @@ scenario run in the UI. Without MQTT (MQTT_HOST unset or paho missing) the
 web server plans and executes locally instead.
 
 Everything the UI shows (UIState) is derived only from the MQTT messages the
-server receives. Every message is also kept in a journal, and every
+server receives. The status of each component in the diagram is what the
+component itself reports (sead/activity/<node>, see protocol.Activity); the
+web server does not describe the components' activity itself. Every message is also kept in a journal, and every
 scenario run, dispatcher run and test case start sets a marker in it; a
 recording runs from its marker to the next one (a test case started during
 a run stays part of that run). The replay pages rebuild the UI state at the end of each stage of a cycle
@@ -27,7 +29,8 @@ Endpoints:
     GET  /system                  live architecture diagram (system.html)
     GET  /replay                  replay of the UI        (index.html, replay mode)
     GET  /replay/system           replay of the diagram   (system.html, replay mode)
-    GET  /api/system              one status message per component + recent
+    GET  /api/system              each component's own activity report
+                                  (sead/activity/<node>) + recent
                                   message flows, for the diagram
     GET  /api/scenarios           scenario list with initial states
     POST /api/run                 {"scenario": KEY} -> input_task (or local plan)
@@ -78,7 +81,7 @@ from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
                       TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG,
                       DEMO, apply_config, TOPIC_RULE_CHECK, TOPIC_RULES,
                       make_input_task, state_to_dict, TOPIC_TEST, TOPIC_MONITOR_STATUS,
-                      TOPIC_RESET, topic_fault)
+                      TOPIC_RESET, topic_fault, TOPIC_ACTIVITY)
 from test_cases import TEST_CASES   # noqa: E402
 
 try:
@@ -103,18 +106,29 @@ SUBSCRIBERS = set()          # one queue per open /api/live stream
 LOCK = threading.RLock()     # guards LIVE, the journal and the markers
 MAX_ENTRIES = 200            # per-request history kept in a UIState
 
-_IDLE = {'dispatcher': 'idle: waiting for start', 'monitor': 'waiting for heartbeats',
-         'voter': 'ready: waiting for hash sets', 'actor': 'idle: no plan to execute'}
+_IDLE = {'dispatcher': None, 'monitor': None, 'voter': None, 'actor': 'idle: no plan to execute'}
+
+# diagram colour of a component's activity state (sead/activity/<node>, see
+# protocol.Activity); any other state is shown as 'info'
+ACTIVITY_LEVELS = {
+    # all components
+    'idle': 'idle', 'starting': 'info', 'suspended': 'warn', 'restarting': 'fail',
+    # workers
+    'executed': 'ok', 'execution_failed': 'fail', 'aborted': 'warn', 'hung': 'fail',
+    'start_failed': 'fail',
+    # voter
+    'confirmed': 'ok', 'no_plan': 'ok', 'rejected': 'fail', 'incomplete': 'fail',
+    # monitor
+    'watching': 'ok', 'recovered': 'ok', 'timeout': 'fail',
+    # dispatcher (run states and rule check)
+    'finished': 'ok', 'stopped': 'idle', 'passed': 'ok', 'failed': 'fail',
+}
 
 
 def broadcast(event, data):
     """Push an event to every open /api/live stream."""
     for q in list(SUBSCRIBERS):
         q.put((event, data))
-
-
-def _short(rid):
-    return str(rid)[-6:]
 
 
 def _parse(payload):
@@ -147,9 +161,10 @@ class UIState:
         self.config = dict(CONFIG)
         self.test = {'case': None, 'phase': 'idle', 'history': []}   # last test case run
         # architecture diagram: one status per component, last message per arrow
-        self.comps = {name: {'msg': _IDLE.get(name, 'idle: waiting for input task'),
+        self.comps = {name: {'msg': _IDLE.get(name) or 'no status received yet',
                              'level': 'idle', 'ts': 0}
                       for name in list(_IDLE) + DIAGRAM_WORKERS}
+        self.offline = {}                # component -> time its offline status arrived
         self.flows = {}
 
     PER_REQUEST = ('results', 'requests', 'tracked', 'execs', 'votes', 'rulechecks')
@@ -237,23 +252,21 @@ class UIState:
             self._worker(node)['monitor'] = 'failed'
             failed = sorted(set(self.system.get('failed', [])) | {node})
             self.system = dict(self.system, failed=failed)
-            self.system_event('suspended', f'node failure: {node} ({data.get("reason")}); '
-                              f'restart signal sent, all components suspended until '
-                              f'{node} is ready', ', '.join(failed))
+            self.system_event('suspended', f'monitor: node failure of {node} '
+                              f'({data.get("reason")})', ', '.join(failed))
         elif topic == TOPIC_SYSTEM_READY:
             node = data.get('node')
             failed = self.system.get('failed', [])
             if node not in failed:
-                self.system_event(self.system['state'], f'{node} started: ready')
+                self.system_event(self.system['state'], f'{node}: ready')
             else:
                 failed = [f for f in failed if f != node]
                 self.system = dict(self.system, failed=failed)
                 if failed:
-                    self.system_event('suspended', f'{node} ready; still waiting for '
+                    self.system_event('suspended', f'{node}: ready; failed: '
                                       f'{", ".join(failed)}', ', '.join(failed))
                 else:
-                    self.system_event('ready', f'{node} ready after restart: all '
-                                      f'components resume')
+                    self.system_event('ready', f'{node}: ready; no failed nodes left')
         elif topic == TOPIC_VOTER_ONLINE:
             self.voter_online = data
         elif topic == TOPIC_VOTER_EVENTS:
@@ -273,7 +286,8 @@ class UIState:
                 self._worker(data['worker_id'])['monitor'] = 'ok'
                 if parts[2] == 'worker_recovered':
                     self.system_event(self.system['state'],
-                                      f'{data["worker_id"]} recovered: heartbeat resumed')
+                                      f'monitor: {data["worker_id"]} recovered '
+                                      f'({data.get("reason")})')
                 return
             _, _, wid, kind = parts
             if kind == 'execution':
@@ -308,132 +322,60 @@ class UIState:
                 {'phase': self.test['phase'], 'message': message, 'ts': self.now}]
 
     def _diagram(self, topic, data, payload):
-        """Derive the components' current activity from one MQTT message."""
+        """The diagram: each component's status is its own activity report
+        (sead/activity/<node>, see protocol.Activity); whether it is online
+        comes from its online/offline topic (last will). The actor nodes are
+        simulated by the tracked worker: their status is its execution
+        steps. The arrows flash on the protocol messages."""
         comp, flow = self.comp, self.flow
         parts = topic.split('/')
-        if topic == TOPIC_INPUT_TASK:
+        if parts[:2] == ['sead', 'activity'] and isinstance(data, dict):
+            node = data.get('node') or parts[2]
+            if node in self.comps:
+                self.comps[node] = {'msg': data.get('text') or data.get('state'),
+                                    'level': ACTIVITY_LEVELS.get(data.get('state'), 'info'),
+                                    'state': data.get('state'), 'ts': data.get('ts') or self.now}
+        elif topic == TOPIC_INPUT_TASK:
             flow('input')
-            if data.get('source') == 'dispatcher':
-                comp('dispatcher', f'sent input task: {data.get("title")} (…{_short(data["request_id"])})')
-            for w in DIAGRAM_WORKERS:
-                if self.comps[w]['level'] not in ('fail', 'warn'):
-                    comp(w, f'received input task {data.get("scenario")}: planning')
-        elif topic == TOPIC_PLAN_RESULT:
-            flow('plan')
-            n = len(data.get('plan', []))
-            comp(data['worker_id'], f'planned: {n} tasks, hash set sent to voter'
-                 if data.get('success') else 'planned: no plan found, sent to voter')
-        elif topic == 'worker_plan':
+        elif topic in (TOPIC_PLAN_RESULT, 'worker_plan'):
             flow('plan')
         elif topic == 'dispatcher/confirmed':
             flow('actor')
-        elif parts[-1] == 'execution':
-            w, ev = parts[2], data.get('event')
-            if ev == 'awaiting_vote':
-                comp(w, 'waiting for voter confirmation')
-            elif ev == 'awaiting_dispatcher':
-                comp(w, 'voter confirmed: plan sent to dispatcher')
-            elif ev == 'start':
-                comp(w, 'dispatcher confirmed: plan handed to actor nodes', 'ok')
-            elif ev == 'end':
-                st = data.get('status')
-                if st == 'aborted':
-                    comp(w, f'execution aborted: {data.get("reason")}', 'warn')
-                elif st == 'success':
-                    comp(w, 'plan executed: success, waiting for next input task', 'ok')
-                elif st == 'failed':
-                    comp(w, f'execution failed at T{data.get("step", 0):02d}', 'fail')
-            if w in (TRACK_WORKER, 'local'):   # the actor nodes are simulated by the tracked worker
-                if ev == 'running':
-                    a = data['action']
-                    comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})')
-                elif ev == 'failed':
-                    comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
-                elif ev == 'world':
-                    c = data['change']
-                    comp('actor', f'world changed: {c[0]}[{c[1]}] = {c[2]}', 'warn')
-                elif ev == 'end':
-                    st = data.get('status')
-                    comp('actor', {'success': 'plan executed: success',
-                                   'aborted': f'aborted: {data.get("reason")}',
-                                   'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
-                         'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
-        elif topic == TOPIC_VOTER_EVENTS:
-            ev, rid = data.get('event'), _short(data.get('request_id'))
-            n = len(data.get('expected', []))
-            msg, level = {
-                'waiting': (f'…{rid}: waiting for hash sets', 'info'),
-                'received': (f'…{rid}: received hash set {len(data.get("received", []))}/{n}', 'info'),
-                'checking': (f'…{rid}: matching {data["history"][-1]["message"]}', 'info'),
-                'confirmed': (f'…{rid}: plan confirmed, workers notified', 'ok'),
-                'rejected': (f'…{rid}: rejected ({data.get("reason")})', 'fail'),
-                'incomplete': (f'…{rid}: incomplete ({data.get("reason")})', 'fail'),
-                'no_plan': (f'…{rid}: agreed, no plan exists', 'ok'),
-                'discarded': (f'…{rid}: hash sets discarded (node failure)', 'warn'),
-            }.get(ev, (ev, 'info'))
-            comp('voter', msg, level)
-        elif topic == TOPIC_VOTER_ONLINE and data == 'offline':
-            comp('voter', 'offline', 'fail')
-        elif topic == TOPIC_RULE_CHECK:
-            ev, last = data.get('event'), data['history'][-1]['message']
-            if ev == 'passed':
-                flow('actor')
-                comp('dispatcher', 'rule check passed: plan confirmed to actor nodes', 'ok')
-            elif ev == 'failed':
-                comp('dispatcher', f'rule violated, plan discarded: {last}', 'fail')
-            elif ev == 'checking':
-                comp('dispatcher', f'rule check: {last}')
-            elif ev == 'received':
-                comp('dispatcher', 'rule check: confirmed plan received from workers')
-            elif ev == 'discarded':
-                comp('dispatcher', 'rule check aborted (node failure)', 'warn')
-        elif topic == 'dispatcher/status':
-            st = data.get('state')
-            if st in ('idle', 'finished', 'stopped', 'waiting', 'suspended', 'offline'):
-                m = data.get('message') or ''
-                comp('dispatcher', m if m.startswith(st) else f'{st}: {m}'.rstrip(': '),
-                     {'finished': 'ok', 'stopped': 'idle', 'idle': 'idle', 'suspended': 'warn',
-                      'offline': 'fail'}.get(st, 'info'))
         elif topic == TOPIC_NODE_FAILURE:
-            node = data.get('node', '?')
             flow('monitor', 'failure')
-            comp('monitor', f'{node}: no heartbeat for {data.get("timeout_s", "?")} s: '
-                 f'restart signal sent, node failure broadcast', 'fail')
-            comp('voter', f'suspended: hash sets discarded, state cleared; waiting for {node}', 'warn')
-            comp('dispatcher', f'suspended: sends nothing until {node} is ready', 'warn')
-            for w in DIAGRAM_WORKERS:
-                if w == node:
-                    comp(w, 'failed: restart signal received', 'fail')
-                else:
-                    comp(w, 'suspended: reset, execution cancelled', 'warn')
-        elif topic == TOPIC_SYSTEM_READY:
-            node = data.get('node')
-            if node in DIAGRAM_WORKERS:
-                comp(node, 'start-up completed: ready sent', 'ok')
-            if node in self.system.get('failed', []) and len(self.system['failed']) == 1:
-                comp('voter', f'{node} ready: resumed', 'info')
-                if self.comps['dispatcher']['level'] == 'warn':
-                    comp('dispatcher', f'{node} ready: resumed', 'info')
-                for w in DIAGRAM_WORKERS:
-                    if w != node and self.comps[w]['level'] == 'warn':
-                        comp(w, f'{node} ready: resumed', 'info')
-        elif topic == 'sead/monitor/worker_recovered':
-            comp('monitor', f'{data["worker_id"]} recovered: heartbeat resumed', 'ok')
-            comp(data['worker_id'], 'restarted: back online', 'ok')
         elif len(parts) == 4 and parts[3] == 'heartbeat':
             flow('monitor', 'heartbeat')
-        elif len(parts) == 4 and parts[3] == 'status' and data == 'offline':
-            comp(parts[2], 'offline: process exited, container restarting', 'fail')
-        elif len(parts) == 4 and parts[3] == 'fault' and data in TEST_CASES:
-            text, level = TEST_CASES[data].node_status
-            comp(parts[2], text or f'test case {data}', level)
-        elif len(parts) == 4 and parts[3] == 'test' and isinstance(data, dict):
-            comp(parts[2], f'test case: {data.get("message")}',
-                 'ok' if data.get('event') == 'startup_completed' else 'fail'
-                 if data.get('event') != 'corrupted' else 'warn')
+        elif len(parts) == 4 and parts[:2] == ['sead', 'workers'] and parts[3] == 'status':
+            self._online(parts[2], data)
+        elif topic == TOPIC_VOTER_ONLINE:
+            self._online('voter', data)
         elif topic == TOPIC_MONITOR_STATUS:
-            comp('monitor', 'restarted: no timers until the first heartbeats' if data == 'online'
-                 else 'offline: restarting', 'info' if data == 'online' else 'fail')
+            self._online('monitor', data)
+        elif topic == 'dispatcher/status' and isinstance(data, dict):
+            self._online('dispatcher', 'offline' if data.get('state') == 'offline' else 'online')
+        elif parts[-1] == 'execution' and parts[2] in (TRACK_WORKER, 'local'):
+            ev = data.get('event')
+            if ev == 'running':
+                a = data['action']
+                comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})')
+            elif ev == 'failed':
+                comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
+            elif ev == 'world':
+                c = data['change']
+                comp('actor', f'world changed: {c[0]}[{c[1]}] = {c[2]}', 'warn')
+            elif ev == 'end':
+                st = data.get('status')
+                comp('actor', {'success': 'plan executed',
+                               'aborted': f'aborted: {data.get("reason")}',
+                               'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
+                     'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
+
+    def _online(self, node, status):
+        """online/offline of a component (offline: its last will)."""
+        if status == 'offline':
+            self.offline[node] = self.now
+        elif status == 'online':
+            self.offline.pop(node, None)
 
     # --- snapshots for the UI ------------------------------------------------------
 
@@ -527,19 +469,12 @@ class UIState:
     def diagram_snapshot(self, now=None):
         now = now if now is not None else (time.time() if self.live else self.now)
         comps = {k: dict(v) for k, v in self.comps.items()}
-        # the monitor only publishes on failure/recovery: in between, show what it watches
-        m = comps['monitor']
-        if now - m['ts'] > 6 and self.connected():
-            ages = {w: (now - self.workers[w]['seen'])
-                    if w in self.workers and self.workers[w]['seen'] else None
-                    for w in DIAGRAM_WORKERS}
-            late = {w: a for w, a in ages.items() if a is None or a > 2}
-            if late:
-                w, a = next(iter(late.items()))
-                m.update(msg=f'{w}: no heartbeat for {a:.1f} s (timer {MONITOR_TIMEOUT:g} s)'
-                         if a is not None else f'{w}: no heartbeat seen yet', level='warn')
-            else:
-                m.update(msg=f'watching {len(ages)} workers: heartbeats OK, timers reset', level='ok')
+        # offline (last will) unless the component reported an activity after it
+        # (activity ts: the component's own clock, so a stale retained report
+        # never hides that it is offline)
+        for node, ts in self.offline.items():
+            if node in comps and ts >= comps[node]['ts']:
+                comps[node].update(msg='offline', level='fail', ts=ts)
         return {'components': comps,
                 'flows': {k: {'age': round(now - v['ts'], 2), 'kind': v['kind']}
                           for k, v in self.flows.items()},
@@ -605,6 +540,8 @@ def describe(topic, payload):
     d = _parse(payload)
     parts = topic.split('/')
     try:
+        if parts[:2] == ['sead', 'activity']:
+            return f'{d.get("node", parts[2])}: {d.get("text")}'
         if topic == TOPIC_INPUT_TASK:
             who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
             return f'{who} → workers: input task {d["scenario"]} ({d["request_id"]})'
@@ -642,8 +579,6 @@ def describe(topic, payload):
             return 'web UI → monitor: restart'
         if topic == 'dispatcher/control':
             return f'web UI → dispatcher: {d}'
-        if len(parts) == 4 and parts[3] == 'test':
-            return f'{parts[2]} (test case): {d["message"]}'
         if parts[:2] == ['sead', 'monitor']:
             return f'monitor: {d["worker_id"]} {parts[2].replace("worker_", "")}'
         if len(parts) == 4 and parts[3] == 'execution':
@@ -692,17 +627,14 @@ class Stager:
         off, items = JOURNAL['offset'], JOURNAL['items']
         for i in range(max(self.pos, off), off + len(items)):
             ts, topic, payload = items[i - off]
-            notice = topic.startswith('sead/workers/') and topic.endswith('/test')
-            if topic not in STAGE_TOPICS and not notice:
+            if topic not in STAGE_TOPICS:
                 continue
             d = _parse(payload)
             if not isinstance(d, dict):
                 continue
             rid = d.get('request_id')
             label = None
-            if notice:
-                label = f'test case: {d.get("worker_id")}: {d.get("message")}'
-            elif topic == TOPIC_INPUT_TASK:
+            if topic == TOPIC_INPUT_TASK:
                 who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
                 label = f'1/5 {who} sent the input task to the workers: {d.get("title")} ({rid})'
             elif topic == TOPIC_PLAN_RESULT:
@@ -780,6 +712,28 @@ class TestStager:
         return self.stops
 
 
+SETTLE_S = 0.5      # activity reports this soon after a stop belong to it
+
+
+def _settle(index, end):
+    """A replay stop at journal `index` also includes the activity reports
+    the components published right after it in reaction to it (within
+    SETTLE_S, before `end`), so the diagram shows their new status at the stop.
+    Caller holds LOCK."""
+    off, items = JOURNAL['offset'], JOURNAL['items']
+    t0, j, k = items[index - off][0], index, index + 1
+    while k < min(end, off + len(items)):
+        ts, topic = items[k - off][:2]
+        if ts - t0 > SETTLE_S:
+            break
+        if topic.startswith('sead/activity/'):
+            j = k
+        elif not topic.endswith('/heartbeat'):     # heartbeats in between are skipped
+            break
+        k += 1
+    return j
+
+
 class Replay:
     def __init__(self):
         self.lock = threading.Lock()
@@ -820,7 +774,7 @@ class Replay:
                 else:
                     m['stager'] = Stager(m['index'])
             stager = m['stager']
-            return [s for s in stager.scan() if s[0] < end]
+            return [(_settle(i, end), label) for i, label in stager.scan() if i < end]
 
     def open(self, marker_id):
         with LOCK:
@@ -913,7 +867,8 @@ LOCAL_EXEC = {'cancel': threading.Event()}
 
 
 SUBSCRIPTIONS = [('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
-                 ('sead/workers/+/fault', 1), ('sead/workers/+/test', 1),
+                 (TOPIC_ACTIVITY, 1),
+                 ('sead/workers/+/fault', 1),
                  (TOPIC_TEST, 1), ('dispatcher/control', 1),
                  ('sead/monitor/+', 1), ('dispatcher/status', 1),
                  (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),

@@ -11,6 +11,8 @@ The dispatcher is a long-running service controlled over MQTT:
     system/reset        in   full reset: exit (Docker restarts it, no run active)
     dispatcher/status   out  JSON, retained: current state and progress
                              (last will: {"state": "offline"})
+    sead/activity/dispatcher  out  JSON, retained: what the dispatcher is doing
+                             (see protocol.Activity): its run state and the rule check
 
 A run: wait until every expected worker is sending heartbeats (so no input
 task is published before the workers are subscribed), then send the
@@ -62,7 +64,7 @@ from protocol import (TOPIC_INPUT_TASK, TOPIC_HEARTBEAT, TOPIC_DISPATCHER_CONTRO
                       TOPIC_VOTER_EVENTS, TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo,
                       TOPIC_WORKER_PLAN, TOPIC_RULE_CHECK, TOPIC_DISPATCHER_CONFIRMED,
                       TOPIC_RULES,
-                      make_input_task, TOPIC_RESET, reset_exit)
+                      make_input_task, TOPIC_RESET, reset_exit, Activity)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
@@ -114,6 +116,7 @@ class Dispatcher:
         self.rule_checks = {}                  # request_id -> rule-check record
         self.rc_gen = 0                        # bumped by node failures
         self.loop = LOOP                       # repeat the run until stopped
+        self.activity = Activity(client, 'dispatcher')
 
     # --- node failure / system ready ------------------------------------------
 
@@ -179,6 +182,9 @@ class Dispatcher:
         rec['history'].append({'event': event, 'message': message, 'ts': time.time()})
         log(f'rule check {rec["request_id"]}: {event}: {message}')
         self.client.publish(TOPIC_RULE_CHECK, json.dumps(dict(rec, event=event)), qos=1)
+        if event in ('received', 'checking', 'passed', 'failed'):
+            self.activity('rule_check' if event in ('received', 'checking') else event,
+                          f'rule check: {message}', request_id=rec['request_id'])
 
     # --- node failure / system ready ------------------------------------------
 
@@ -197,7 +203,8 @@ class Dispatcher:
         self.interrupted.set()
         log(f'node failure of {node}: suspended, sending nothing')
         self.publish_status(state='suspended',
-                            message=f'suspended: node failure of {node}; waiting for ready from {node}')
+                            message=f'suspended after the node failure of {node}: '
+                                    f'sending nothing until its ready message')
 
     def system_ready(self, node):
         """system/ready from a worker: resume once every failed node is ready."""
@@ -206,16 +213,17 @@ class Dispatcher:
         self.failed.discard(node)
         if self.failed:
             log(f'{node} ready; still waiting for {", ".join(sorted(self.failed))}')
-            self.publish_status(message=f'{node} ready; waiting for ready from '
+            self.publish_status(message=f'{node} ready; still waiting for '
                                         f'{", ".join(sorted(self.failed))}')
             return
         self.suspended.clear()
         log(f'{node} ready: resuming')
         if self.thread and self.thread.is_alive():
-            self.publish_status(message=f'{node} ready: resuming')
+            self.publish_status(activity='running', message=f'{node} ready: resuming the run')
         else:
             self.interrupted.clear()
-            self.publish_status(state=self.state_before_suspend, message=f'{node} ready')
+            self.publish_status(state=self.state_before_suspend,
+                                message=f'{node} ready: resumed; waiting for start')
 
     def voter_event(self, ev):
         with self.lock:
@@ -225,15 +233,21 @@ class Dispatcher:
 
     # --- status ---------------------------------------------------------------
 
-    def publish_status(self, **changes):
+    def publish_status(self, activity=None, request_id=None, **changes):
+        """Publish dispatcher/status; with a change of state or message also
+        the activity (activity: its state keyword, default the run state;
+        request_id: the input task it is about, if any)."""
         with self.lock:
             self.status.update(changes)
+            report = (activity or self.status['state'], self.status.get('message') or '')
             msg = dict(self.status,
                        order=[{'key': k, 'title': sead_htn.SCENARIOS[k]['title']}
                               for k in MISSION_ORDER],
                        expected_workers=EXPECTED, interval_s=interval(), loop=self.loop,
                        ts=time.time())
         self.client.publish(TOPIC_DISPATCHER_STATUS, json.dumps(msg), qos=1, retain=True)
+        if activity or 'state' in changes or 'message' in changes:
+            self.activity(*report, **({'request_id': request_id} if request_id else {}))
 
     # --- inputs ---------------------------------------------------------------
 
@@ -280,7 +294,8 @@ class Dispatcher:
         msg = make_input_task(request_id, key, 'dispatcher')
         self.client.publish(TOPIC_INPUT_TASK, json.dumps(msg), qos=1)
         log(f'input_task {request_id}: {key} (single dispatch) -> {msg["mission"]}')
-        self.publish_status(message=f'sent single input task {key} ({request_id})')
+        self.publish_status(activity='sent', request_id=request_id,
+                            message=f'sent input task {key} (single dispatch, {request_id})')
 
     # --- a run ----------------------------------------------------------------
 
@@ -345,7 +360,8 @@ class Dispatcher:
         """Dispatch MISSION_ORDER once. Returns (state, message)."""
         run_id = str(int(time.time()))
         log(f'run {run_id} started (cycle {cycle})')
-        self.publish_status(state='waiting', run_id=run_id, dispatched=[], cycle=cycle)
+        self.publish_status(state='waiting', run_id=run_id, dispatched=[], cycle=cycle,
+                            message=f'run {run_id} started (cycle {cycle})')
         n = len(MISSION_ORDER)
         dispatched, attempts = [], {}
         i, need_workers = 0, True
@@ -388,8 +404,9 @@ class Dispatcher:
                                'resent': k > 0})
             log(f'input_task {request_id}: {key} ({sc["title"]}) -> {msg["mission"]}')
             self.publish_status(state='running', dispatched=list(dispatched),
-                                message=f'dispatched {i + 1} of {n}' +
-                                        (' (re-sent after node failure)' if k else ''))
+                                request_id=request_id,
+                                message=f'sent input task {i + 1} of {n}: {key}' +
+                                        (' (re-sent after the node failure)' if k else ''))
             i += 1
             if i < n:
                 r = self._pause(stop, interval())
@@ -424,7 +441,7 @@ def main():
                      (TOPIC_RESET, 1),
                      (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1), (TOPIC_VOTER_EVENTS, 1),
                      (TOPIC_CONFIG, 1)])
-        dispatcher.publish_status()
+        dispatcher.publish_status(activity=None if connected_once.is_set() else 'idle')
         connected_once.set()
 
     def on_message(c, userdata, msg):

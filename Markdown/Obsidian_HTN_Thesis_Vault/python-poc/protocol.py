@@ -15,6 +15,12 @@ plan_result  (each worker -> voter), JSON, QoS 1:
      "planning_ms": 0.4, "ts": ...}
 
 source is "dispatcher" or "web" (a scenario run from the web UI).
+
+sead/activity/<node>  (every component -> web UI), JSON, retained, QoS 1:
+    what the component is doing, published by the component itself on
+    every change (see Activity), e.g.
+    {"node": "worker-2", "state": "awaiting_vote",
+     "text": "hash set sent; waiting for the voter", "ts": ...}
 input_task also carries "events": world events applied during execution.
 
 sead/workers/<id>/execution  (each worker), JSON, QoS 1: one message per
@@ -24,6 +30,7 @@ sead/workers/<id>/execution  (each worker), JSON, QoS 1: one message per
      "action": ["suppress_radar", "uav1", "radar1"], "state": {...}, "ts": ...}
 """
 
+import json
 import time
 
 TOPIC_INPUT_TASK = 'input_task'
@@ -108,11 +115,31 @@ def topic_fault(worker_id):
     return f'sead/workers/{worker_id}/fault'
 
 
-def topic_test_notice(worker_id):
-    """one worker -> web UI: what a test-case fault did in the worker (JSON
-    {"event", "message", ...}); for the test case panel only, not read by
-    any other component"""
-    return f'sead/workers/{worker_id}/test'
+TOPIC_ACTIVITY = 'sead/activity/+'
+
+
+def topic_activity(node):
+    """one component -> web UI: what the component itself is doing (see Activity)"""
+    return f'sead/activity/{node}'
+
+
+class Activity:
+    """A component's own report of its current activity, published on every
+    change of what it does: JSON, retained, QoS 1, on sead/activity/<node>:
+        {"node": "voter", "state": "receiving", "text": "hash set from worker-2, 2/3",
+         "ts": ..., ...extra fields}
+    state is a short keyword of the component, text one line for people.
+    Only the web UI reads it; no component acts on another's activity.
+    Whether a component is online at all comes from its own online/offline
+    topic (last will), not from here."""
+
+    def __init__(self, client, node):
+        self.client, self.node = client, node
+
+    def __call__(self, state, text, **fields):
+        return self.client.publish(topic_activity(self.node), json.dumps(
+            dict(fields, node=self.node, state=state, text=text, ts=time.time())),
+            qos=1, retain=True)
 
 
 TOPIC_RESET = 'system/reset'                # web UI -> all: full reset; every component

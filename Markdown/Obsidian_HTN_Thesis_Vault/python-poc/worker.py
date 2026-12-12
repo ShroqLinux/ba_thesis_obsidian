@@ -30,7 +30,10 @@ Topics (WORKER_ID defaults to the container hostname):
                                   "init_failure"            (retained) restart; the
                                                             start-up never completes
                                   ""                        (retained) clear the fault
-    sead/workers/<id>/test        JSON: what a test-case fault did (web UI only)
+    sead/activity/<id>            JSON, retained: what this worker is doing (see
+                                  protocol.Activity), published on every change; a
+                                  report caused by a test-case fault names it
+                                  ("test_fault" field)
     voter/confirmed               subscribed: the voter's confirmation of a
                                   plan -> send it to the dispatcher
     worker_plan                   JSON, QoS 1: the confirmed plan, to the
@@ -78,8 +81,8 @@ from sead_htn import gtpyhop
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY, TOPIC_VOTER_CONFIRMED, TOPIC_WORKER_PLAN,
                       TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO, PUBLISH_DELAY,
-                      apply_config, demo, topic_restart, topic_fault, topic_test_notice,
-                      TOPIC_RESET, reset_exit)
+                      apply_config, demo, topic_restart, topic_fault,
+                      TOPIC_RESET, reset_exit, Activity)
 from planner import plan_request, execute_plan
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
@@ -117,6 +120,7 @@ class Executor:
         self.cancel = threading.Event()
         self.thread = None
         self.abort_reason = None
+        self.on_event = None           # callback(event, fields): the worker's activity
 
     def abort(self, reason):
         """Cancel the running execution (if any) between two steps."""
@@ -142,6 +146,8 @@ class Executor:
         msg = dict(request_id=rid, worker_id=WORKER_ID, event=event,
                    ts=time.time(), **fields)
         self.client.publish(TOPIC_EXEC, json.dumps(msg), qos=1)
+        if self.on_event:
+            self.on_event(event, fields)
         if event in ('failed', 'end', 'awaiting_vote'):
             log(f'execution {rid}: {event} {fields.get("status", "")}'.rstrip())
 
@@ -166,6 +172,7 @@ def main():
     client.will_set(TOPIC_STATUS, 'offline', qos=1, retain=True)
     client.reconnect_delay_set(min_delay=1, max_delay=10)
     executor = Executor(client)
+    activity = Activity(client, WORKER_ID)
     mode = {'suspended': False, 'hung': False,
             'failed': set(),           # nodes reported failed; suspended until each is ready
             'started': False,          # start-up completed (online, heartbeats, planning)
@@ -188,11 +195,6 @@ def main():
                      (TOPIC_VOTER_CONFIRMED, 1), (TOPIC_DISPATCHER_CONFIRMED, 1),
                      (TOPIC_CONFIG, 1), (TOPIC_RESET, 1)])
 
-    def notice(event, message, **fields):
-        """Tell the web UI what a test-case fault did (not read by other components)."""
-        return client.publish(topic_test_notice(WORKER_ID), json.dumps(
-            dict(fields, worker_id=WORKER_ID, event=event, message=message, ts=time.time())), qos=1)
-
     def corrupt(result):
         """Test case "corrupted transmission": the plan is correct, but one
         hash of the hash set is altered on its way to the voter."""
@@ -200,10 +202,8 @@ def main():
         h = result['hashes'][len(result['hashes']) // 2]
         original = h['hash']
         h['hash'] = ('0' if original[0] != '0' else '1') + original[1:]
-        log(f'TEST CASE: hash of {h["task_id"]} {h["name"]} corrupted in transmission')
-        notice('corrupted', f'hash of {h["task_id"]} {h["name"]} altered in transmission '
-               f'({original[:8]}… → {h["hash"][:8]}…)', request_id=result['request_id'],
-               task_id=h['task_id'], original=original, corrupted=h['hash'])
+        log(f'TEST CASE: hash of {h["task_id"]} {h["name"]} corrupted in transmission '
+            f'({original[:8]}… → {h["hash"][:8]}…)')
         return result
 
     def publish_result(task, result, gen):
@@ -212,17 +212,26 @@ def main():
         delay = PUBLISH_DELAY
         if demo():
             delay += DEMO['publish_delay_per_worker'] * worker_number()
+        planned = (f'{len(result["plan"])} tasks planned' if result['success']
+                   else 'no plan found')
+        activity('planned', f'{task["scenario"]}: {planned}; sending the hash set in {delay:g} s',
+                 request_id=task['request_id'])
         time.sleep(delay)
         with gate_lock:
             if gen != gate['gen'] or mode['suspended'] or mode['hung']:
                 return                     # superseded or suspended meanwhile
             # register before publishing: no race with the voter's confirmation
             gate['pending'] = {'rid': task['request_id'], 'task': task, 'stage': 'voter'}
-        sent = result
+        sent, fault = result, {}
         if mode['corrupt_next'] and result['hashes']:
             mode['corrupt_next'] = False
             sent = corrupt(result)
+            h = result['hashes'][len(result['hashes']) // 2]
+            fault = {'test_fault': 'corrupted_transmission', 'task_id': h['task_id']}
         client.publish(TOPIC_PLAN_RESULT, json.dumps(sent), qos=1)
+        activity('awaiting_vote', 'hash set sent' + (
+            f' (test fault: hash of {fault["task_id"]} altered in transmission)' if fault else '')
+            + '; waiting for the voter', request_id=task['request_id'], **fault)
         status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
         log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
             f'in {result["planning_ms"]:.2f} ms, sent after {delay:.1f} s')
@@ -241,6 +250,8 @@ def main():
             'request_id': rid, 'worker_id': WORKER_ID, 'scenario': msg.get('scenario'),
             'plan': msg['confirmed_plan'], 'ts': time.time()}), qos=1)
         log(f'voter confirmed {rid}: plan sent to the dispatcher')
+        activity('awaiting_dispatcher', 'voter confirmed: plan sent to the dispatcher; '
+                 'waiting for the rule check', request_id=rid)
         executor.emit(rid, 'awaiting_dispatcher')
 
     def dispatcher_confirmed(msg):
@@ -253,11 +264,31 @@ def main():
         log(f'dispatcher confirmed {msg["request_id"]}: executing the plan')
         executor.start(dict(p['task'], _confirmed=True), msg['plan'])
 
-    def restart():
-        log('restart signal received: restarting')
+    def restart(text='restart signal received: exiting', **fields):
+        log(f'{text}: restarting')
+        activity('restarting', text, **fields).wait_for_publish(1)
         time.sleep(0.2)               # let the log line flush
         os._exit(1)                   # broker publishes the "offline" last will;
                                       # Docker (restart: unless-stopped) restarts us
+
+    def execution_activity(event, fields):
+        """The worker's activity during the execution of a confirmed plan."""
+        if event == 'start':
+            activity('executing', f'rule check passed: executing {len(fields.get("plan", []))} '
+                     f'steps')
+        elif event == 'end' and not (mode['suspended'] or mode['hung']):
+            st = fields.get('status')
+            if st == 'success':
+                activity('executed', 'plan executed; waiting for an input task')
+            elif st == 'failed':
+                activity('execution_failed', f'execution failed at T{fields.get("step", 0):02d}: '
+                         f'preconditions do not hold')
+            elif st == 'aborted' and fields.get('reason') != 'new input task':
+                activity('aborted', f'execution aborted: {fields.get("reason")}')
+            elif st == 'no_plan':
+                activity('idle', 'nothing to execute; waiting for an input task')
+
+    executor.on_event = execution_activity
 
     def on_message(c, userdata, msg):
         if msg.topic == TOPIC_RESET:
@@ -289,12 +320,16 @@ def main():
             if fault in ('heartbeat_failure', 'restart_failure'):
                 mode['hung'] = True
                 log(f'TEST CASE: {fault} (no more heartbeats or planning)')
+                activity('hung', f'no heartbeats, no planning '
+                         f'(test fault: {fault.replace("_", " ")})', test_fault=fault)
             elif fault == 'corrupted_transmission':
                 mode['corrupt_next'] = True
                 log('TEST CASE: the next hash set is corrupted in transmission')
             elif fault == 'init_failure':
                 log('TEST CASE: init failure: restarting into a start-up that never completes')
-                threading.Thread(target=restart, daemon=True).start()
+                threading.Thread(target=restart, daemon=True,
+                                 args=('restarting (test fault: init failure)',),
+                                 kwargs={'test_fault': fault}).start()
             return
         if not mode['started']:
             return                         # start-up not completed: ignore everything else
@@ -306,6 +341,9 @@ def main():
                 gate['pending'] = None
                 gate['gen'] += 1
             log(f'node failure of {node}: suspended, resetting')
+            if node != WORKER_ID and not mode['hung']:
+                activity('suspended', f'suspended after the node failure of {node}: '
+                         f'waiting for its ready message', failed=sorted(mode['failed']))
             threading.Thread(target=executor.abort, args=(f'node failure: {node}',),
                              daemon=True).start()
             return
@@ -315,10 +353,14 @@ def main():
                 return                     # a start-up that ends no suspension
             mode['failed'].discard(node)
             if mode['failed']:
-                log(f'{node} ready; still waiting for {", ".join(sorted(mode["failed"]))}')
+                rest = ", ".join(sorted(mode["failed"]))
+                log(f'{node} ready; still waiting for {rest}')
+                activity('suspended', f'{node} ready; still waiting for {rest}',
+                         failed=sorted(mode['failed']))
                 return
             mode['suspended'] = False
             log(f'{node} ready: resuming')
+            activity('idle', f'{node} ready: resumed; waiting for an input task')
             return
         if mode['hung'] or mode['suspended']:
             log(f'input task ignored ({"hung" if mode["hung"] else "suspended"})')
@@ -357,21 +399,22 @@ def main():
     deadline = time.monotonic() + 30
     while not client.is_connected() and time.monotonic() < deadline and not stop.is_set():
         stop.wait(0.1)
+    activity('starting', 'starting up')
     stop.wait(STARTUP_WAIT)                # retained fault, if any, arrives on subscribe
     if mode['startup_fault'] == 'restart_failure':
         log('TEST CASE: restart failure: start-up aborted before going online')
-        notice('startup_aborted', 'start-up aborted before the first heartbeat: '
-               'container exits, Docker restarts it').wait_for_publish(2)
+        activity('start_failed', 'start-up aborted before going online (test fault: '
+                 'restart failure): exiting', test_fault='restart_failure').wait_for_publish(2)
         client.disconnect()
         os._exit(1)
     if mode['startup_fault'] == 'init_failure':
         log('TEST CASE: init failure: start-up hangs (no status, no heartbeat)')
-        notice('startup_hung', 'start-up hangs: no heartbeat is ever sent')
+        activity('starting', 'start-up hangs (test fault: init failure): not online, '
+                 'no heartbeats', test_fault='init_failure')
         while mode['startup_fault'] == 'init_failure' and not stop.is_set():
             startup_changed.wait(0.5)
             startup_changed.clear()
         log('init failure cleared: completing the start-up')
-        notice('startup_completed', 'fault cleared: start-up completed')
     mode['started'] = True
     client.publish(TOPIC_STATUS, 'online', qos=1, retain=True)
     # ready: after a restart this ends the suspension of the other components
@@ -379,6 +422,7 @@ def main():
         {'by': WORKER_ID, 'node': WORKER_ID, 'reason': f'{WORKER_ID} started',
          'ts': time.time()}), qos=1)
     log('start-up completed: ready sent')
+    activity('idle', 'started: ready sent; waiting for an input task')
 
     started = time.time()
     seq = 0
