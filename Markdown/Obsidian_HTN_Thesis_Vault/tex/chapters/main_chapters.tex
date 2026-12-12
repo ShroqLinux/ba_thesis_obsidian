@@ -238,4 +238,6 @@ The previous test cases assume that all worker nodes have started correctly befo
 
 \input{figures/test_init_failed}
 
+\paragraph{Observed results}
+Worker-1 and worker-3 started correctly and published their heartbeat messages, upon which the monitor started a timer for each of them. As worker-2 never published a heartbeat, no timer was started for it. The dispatcher distributed the initial state and the task to the worker nodes, and worker-1 and worker-3 computed their task plans and sent their hash sets to the voter. The voter then waited indefinitely at \(sync2\) for the hash set of worker-2, which never arrived. Since the failure of worker-2 was neither detected nor reported, no component left the Active state, and the system stalled at its first voting cycle. This confirms the expected result: a node that fails before its first heartbeat lies outside the supervision of the monitor, so its failure remains invisible to the system. The contrast to test case 4 is relevant to note: in both cases, the system stalls with the difference that in test case 4 it can identify the occurence of a failure.
 % Explain the implementation, tools, and relevant design details.
