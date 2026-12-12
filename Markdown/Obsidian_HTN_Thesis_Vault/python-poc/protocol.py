@@ -66,16 +66,21 @@ CONFIG = {
 # worker to the voter (seconds, always applied; demo mode adds its stagger)
 PUBLISH_DELAY = 3.0
 
+# Simulated duration of the plan calculation: seconds per task of the plan
+# (always applied, before the publish delay)
+PLAN_STEP_DELAY = 1.0
+
 # Delays used in demo mode (seconds)
 DEMO = {
     # Paced so that each phase of a cycle outlasts the monitor's 5 s heartbeat
     # timer: a fault injected at the start of a phase is detected inside it.
-    #   publish  0-9 s | voting 9-18 s | rule check 18-28 s | execution 28-34 s
+    # With a 6-task plan (planning 6 s + publish 3 s + stagger 3-9 s):
+    #   planning + publish 0-18 s | voting 18-27 s | rule check 27-37 s | execution 37-43 s
     'publish_delay_per_worker': 3.0,   # worker-N publishes its hash set after N * this
-    'vote_timeout': 15.0,              # voter: wait for all hash sets (covers the stagger)
+    'vote_timeout': 25.0,              # voter: wait for all hash sets (covers the stagger)
     'check_delay_per_task': 1.5,       # voter: per task compared
     'rule_check_delay_per_pair': 2.0,  # dispatcher: per task pair checked
-    'dispatch_interval': 40.0,         # between dispatcher input tasks
+    'dispatch_interval': 50.0,         # between dispatcher input tasks
 }
 
 

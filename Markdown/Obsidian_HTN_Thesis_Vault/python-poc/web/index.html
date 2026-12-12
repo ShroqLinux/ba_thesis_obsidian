@@ -70,8 +70,6 @@
 
   ol.plan { margin:0; padding-left:0; list-style:none; font:12px ui-monospace, monospace; }
   ol.plan li { padding:2px 4px; border-radius:3px; }
-  ol.plan li.running { background:#fff4e0; } ol.plan li.done { background:#e8f6ec; }
-  ol.plan li.failed { background:#fde8e8; }
   .hash { display:block; color:var(--muted); font-size:10px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
   .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); } .dot.offline, .dot.failed { background:var(--fail); }
@@ -205,7 +203,7 @@
     <section><h2>HTN &amp; decomposition <span class="track" id="trackLabel"></span>
       <span class="info" id="treeInfo"></span></h2><div class="tree" id="tree"></div></section>
     <div class="row">
-    <section><h2>Task plan</h2><div id="plan"></div></section>
+    <section><h2>Task plan <span class="track" id="planLabel"></span></h2><div id="plan"></div></section>
     <div class="col">
     <section>
       <h2>Voter</h2>
@@ -303,8 +301,11 @@ function render(v) {
   $('events').innerHTML = v.events.map(e =>
     `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
   $('tree').innerHTML = `<ul>${v.tree.map(renderNode).join('')}</ul>`;
+  // the tracked worker's current plan (its latest plan_result); execution by
+  // the actor nodes is not marked here
+  $('planLabel').textContent = `${v.worker_id}'s current plan`;
   $('plan').innerHTML = v.success
-    ? `<ol class="plan">${v.hashes.map((h, i) => `<li data-step="${i}"><b>${h.task_id}</b> ${esc(fmtTask(v.plan[i]))}
+    ? `<ol class="plan">${v.hashes.map((h, i) => `<li><b>${h.task_id}</b> ${esc(fmtTask(v.plan[i]))}
          <span class="hash" title="${h.hash}">${h.hash.slice(0, 16)}</span></li>`).join('')}</ol>`
     : `<div class="noplan">No plan found</div>`;
   $('log').textContent = '';

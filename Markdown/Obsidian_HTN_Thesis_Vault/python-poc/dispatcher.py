@@ -42,8 +42,8 @@ Environment:
     EXPECTED_WORKERS    comma-separated worker ids to wait for
                                                 (default: worker-1,worker-2,worker-3)
     WAIT_TIMEOUT        max seconds to wait for the workers  (default: 60)
-    DISPATCH_INTERVAL   seconds between input tasks          (default: 10;
-                        40 in demo mode, see protocol.DEMO)
+    DISPATCH_INTERVAL   seconds between input tasks          (default: 20;
+                        50 in demo mode, see protocol.DEMO)
     AUTO_START          start a run on startup: true/false   (default: false)
     LOOP                repeat runs until stopped: true/false (default: false;
                         can be toggled at runtime with "loop on"/"loop off")
@@ -72,7 +72,7 @@ EXPECTED = [w.strip() for w in
             os.environ.get('EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',')
             if w.strip()]
 WAIT_TIMEOUT = float(os.environ.get('WAIT_TIMEOUT', '60'))
-INTERVAL = float(os.environ.get('DISPATCH_INTERVAL', '10'))
+INTERVAL = float(os.environ.get('DISPATCH_INTERVAL', '20'))
 
 
 def interval():
