@@ -266,6 +266,15 @@ SCENARIOS = {
         'state': lambda: _corrupted_state(),
         'events': [],
     },
+    'duplicated_mission': {
+        'title': 'Duplicated mission task',
+        'description': 'Faulty mission: suppress_enemy_radar(uav1, radar1) is given twice. '
+                       'Every worker plans two sorties back to back; return_to_base -> '
+                       'fly_to_area is not in the rule set.',
+        'state': lambda: initial_state('s_duplicated', radar_emitting=True),
+        'mission': MISSION + MISSION,
+        'events': [],
+    },
     'contradictory': {
         'title': 'Contradictory initial state',
         'description': 'Faulty sensors: radar1 reported as emitting and as silent '

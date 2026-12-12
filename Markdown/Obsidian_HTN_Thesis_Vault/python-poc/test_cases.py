@@ -453,6 +453,61 @@ class InitFailure(TestCase):
         return None
 
 
+###############################################################################
+# Test case 6: common-mode failure in the task plan, caught by the rule check
+
+class CommonModePlan(TestCase):
+    """Faulty mission: the high-level task is given twice. Every worker
+    decomposes it into the same plan of two sorties back to back, so the
+    voter confirms it unanimously (a common-mode failure the 2-of-3 vote
+    cannot see). The dispatcher's rule check rejects the plan at
+    return_to_base -> fly_to_area: nothing is executed."""
+
+    key = 'common_mode_plan'
+    title = '6 · Common-mode failure in the task plan'
+    scenario = 'duplicated_mission'
+    phases = {
+        'idle':       ('not run', 'ok'),
+        'started':    ('dispatcher sends a mission with a duplicated task', 'warn'),
+        'planning':   ('workers plan the duplicated mission', 'warn'),
+        'confirmed':  ('voter confirmed: identical plans from all workers', 'warn'),
+        'rejected':   ('rule check rejected the plan: nothing executed', 'ok'),
+        'unexpected': ('unexpected result (see log)', 'fail'),
+    }
+    busy_phases = ('started', 'planning', 'confirmed')
+    needs_idle_dispatcher = True
+
+    description = ('The dispatcher sends a mission with suppress_enemy_radar(uav1, radar1) '
+                   'twice. All workers plan the same two sorties, the voter confirms; the '
+                   'rule check rejects return_to_base -> fly_to_area, nothing is executed.')
+
+    def commands(self, request_id):
+        return [self.dispatch(self.scenario, request_id)]
+
+    def start_message(self):
+        return 'dispatcher sends scenario "duplicated_mission" (the same task twice)'
+
+    def follow(self, topic, data, run):
+        if topic == TOPIC_INPUT_TASK and self._rid(data, run):
+            tasks = ', '.join(f'{t[0]}({", ".join(t[1:])})' for t in data['mission'])
+            return 'planning', f'mission: {tasks}', False
+        if topic == TOPIC_PLAN_RESULT and self._rid(data, run):
+            names = [t[0] for t in data['plan']]
+            joins = [f'T{i:02d}→T{i + 1:02d}' for i in range(len(names) - 1)
+                     if names[i] == 'return_to_base']
+            return (None, f'{data["worker_id"]}: {len(names)} tasks, '
+                          f'{names.count("fly_to_area")} sorties'
+                          + (f' (return_to_base → fly_to_area at {", ".join(joins)})'
+                             if joins else ''), False)
+        if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
+            return ('confirmed' if data['state'] == 'confirmed' else 'unexpected',
+                    f'voter: {data["state"]}: {data.get("reason")}', False)
+        r = self._report(topic, data, 'dispatcher', ('passed', 'failed'))
+        if r and self._rid(r, run) and run['phase'] in self.busy_phases:
+            return ('rejected' if r['state'] == 'failed' else 'unexpected'), self._quote(r), False
+        return None
+
+
 TEST_WORKER = os.environ.get('TEST_WORKER', 'worker-2')
 
 TEST_CASES = {tc.key: tc for tc in [
@@ -461,4 +516,5 @@ TEST_CASES = {tc.key: tc for tc in [
     ContradictoryState(TEST_WORKER),
     RestartFailure(TEST_WORKER),
     InitFailure(TEST_WORKER),
+    CommonModePlan(TEST_WORKER),
 ]}
