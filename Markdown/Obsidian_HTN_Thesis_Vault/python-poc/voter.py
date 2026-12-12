@@ -19,7 +19,7 @@ state. It then waits (standby) until the failed worker has restarted and
 sent system/ready, and resumes only then.
 
 Demo mode (system/config): the match is revealed task by task ("checking",
-1.5 s per task, hash sets awaited up to 25 s) and the verdict is still published only after the last
+1.5 s per task, hash sets awaited up to 15 s) and the verdict is still published only after the last
 task.
 
 Topics:
@@ -42,7 +42,7 @@ Environment:
     MQTT_HOST         broker host                        (default: localhost)
     MQTT_PORT         broker port                        (default: 1883)
     EXPECTED_WORKERS  comma-separated worker ids  (default: worker-1,worker-2,worker-3)
-    VOTE_TIMEOUT      seconds to wait for all hash sets  (default: 15)
+    VOTE_TIMEOUT      seconds to wait for all hash sets  (default: 5)
 """
 
 import json
@@ -65,7 +65,7 @@ MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
 EXPECTED = [w.strip() for w in
             os.environ.get('EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',')
             if w.strip()]
-TIMEOUT = float(os.environ.get('VOTE_TIMEOUT', '15'))
+TIMEOUT = float(os.environ.get('VOTE_TIMEOUT', '5'))
 MAX_REQUESTS = 200
 
 

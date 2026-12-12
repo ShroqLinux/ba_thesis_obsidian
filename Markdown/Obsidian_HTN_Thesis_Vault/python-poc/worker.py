@@ -81,7 +81,6 @@ from sead_htn import gtpyhop
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY, TOPIC_VOTER_CONFIRMED, TOPIC_WORKER_PLAN,
                       TOPIC_DISPATCHER_CONFIRMED, TOPIC_CONFIG, CONFIG, DEMO, PUBLISH_DELAY,
-                      PLAN_STEP_DELAY,
                       apply_config, demo, topic_restart, topic_fault,
                       TOPIC_RESET, reset_exit, Activity)
 from planner import plan_request, execute_plan
@@ -208,17 +207,8 @@ def main():
         return result
 
     def publish_result(task, result, gen):
-        """Simulate the plan calculation (PLAN_STEP_DELAY s per task), publish
-        the hash set PUBLISH_DELAY s after it (plus the demo stagger, if on),
-        then wait for the voter's confirmation before executing."""
-        calc = PLAN_STEP_DELAY * len(result['plan'])
-        if calc:
-            activity('planning', f'{task["scenario"]}: calculating the plan '
-                     f'({PLAN_STEP_DELAY:g} s per task)', request_id=task['request_id'])
-            time.sleep(calc)
-            with gate_lock:
-                if gen != gate['gen'] or mode['suspended'] or mode['hung']:
-                    return                 # superseded or suspended meanwhile
+        """Publish the hash set PUBLISH_DELAY s after planning (plus the demo
+        stagger, if on), then wait for the voter's confirmation before executing."""
         delay = PUBLISH_DELAY
         if demo():
             delay += DEMO['publish_delay_per_worker'] * worker_number()
@@ -244,7 +234,7 @@ def main():
             + '; waiting for the voter', request_id=task['request_id'], **fault)
         status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
         log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
-            f'in {result["planning_ms"]:.2f} ms (+{calc:g} s simulated), sent after {delay:.1f} s')
+            f'in {result["planning_ms"]:.2f} ms, sent after {delay:.1f} s')
         executor.emit(task['request_id'], 'awaiting_vote',
                       plan=result['plan'], state=task['state'])
 

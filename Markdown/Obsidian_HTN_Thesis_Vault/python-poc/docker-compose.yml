@@ -53,7 +53,7 @@ services:
     environment:
       MQTT_HOST: mosquitto
       EXPECTED_WORKERS: worker-1,worker-2,worker-3
-      DISPATCH_INTERVAL: "20"
+      DISPATCH_INTERVAL: "10"
       AUTO_START: "false"
     depends_on:
       mosquitto:
@@ -74,7 +74,7 @@ services:
     environment:
       MQTT_HOST: mosquitto
       EXPECTED_WORKERS: worker-1,worker-2,worker-3
-      VOTE_TIMEOUT: "15"
+      VOTE_TIMEOUT: "5"
     depends_on:
       mosquitto:
         condition: service_healthy

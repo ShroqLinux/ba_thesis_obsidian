@@ -210,6 +210,10 @@ The test reveals that the design defines no message for an unsuccessful verifica
 \subsubsection{Test case 3: Contradictory initial state}
 This test case replicates the incorrect or corrupted sensor readings that lead to an initial state in which facts are true at the same time that exclude each other in a real system. In the SEAD scenario, this is the case if both \textit{radar-emitting} and \textit{radar-silent} hold, or if the drone is reported to be \textit{at-base} and \textit{at-area} simultaneously. In contrast to the heartbeat failure, every source remains alive and delivers messages, so the fault cannot be detected by checking the presence of input data alone. The sensor failure is simulated by publishing an initial state that contains both \textit{radar-emitting} and \textit{radar-silent}, while all other facts remain valid. Without a check of the initial state, the dispatcher would distribute this state to all three worker nodes. The HTN would still produce a plan: since the preconditions of both methods for \textit{find-radar} hold, the planner selects the first applicable method, \textit{m1}, in its fixed order. Because all nodes receive the same input and plan deterministically, they compute identical task plans, and the voter confirms the plan as correct. The fault would pass through the TMR cluster undetected, which is a common mode failure caused by shared input. This is illustrated in figure~\ref{fig:test-contradictory-state} with the view of an architectural diagram.
 
+\paragraph{Observed results}
+
+The dispatcher distributed the contradictory initial state together with the task to all three worker nodes without detecting the inconsistency. Each worker found a plan, selecting \textit{m1} for \textit{find-radar}, and since all nodes planned from the same input, their hash sets matched and the voter confirmed the plan. The worker nodes then sent their task plans to the dispatcher, whose rule check also accepted the plan, since the plan itself was valid for the chosen method, and the dispatcher forwarded it to the actuators. The faulty sensor reading therefore propagated through the entire system to execution. This confirms that a common mode failure caused by a fault outside the cluster, here a shared faulty input, is not detected by the system, as every component only checks the consistency of the redundant results among each other, not the validity of the input they were derived from.
+
 \input{figures/test_contradictory_state}
 
 \subsubsection{Test case 4: Unsuccessful node restart}
@@ -217,6 +221,16 @@ This test case replicates the incorrect or corrupted sensor readings that lead t
 This test case examines the recovery itself. In the heartbeat failure, it is assumed that a restarted node completes its start-up and recovery. In a real system, however, the cause of a failure may persist after a restart, e.g. due to a hardware defect, a corrupted configuration or a fault that occurs again during initialization. In this case the node does not return to normal operation even though the restart has been triggered as intended. The test begins in the same way as the heartbeat failure: worker 2 stops publishing heartbeat messages, the monitor detects the timeout after 5s, broadcasts the node failure and publishes the restart signal. Worker 2 exits and is started again by Docker. To simulate the unsuccessful recovery, the start-up of worker 2 is aborted deliberately before it publishes its recovery message. Since the container exits again during start-up, Docker restarts it repeatedly due to its restart policy, without the node ever reaching normal operation. During this time, the remaining components are in Standby state and wait for the recovery message of worker 2. As this message is never published, the cluster does not leave Standby state and no further voting cycles are executed, although worker 1 and worker 3 are still operational. The expected result of this test is therefore that a single node that fails to recover blocks the entire cluster.
 
 \input{figures/test_restart_failed}
+
+\paragraph{Observed results}
+The unsuccessful restart was tested in the same two situations as the heartbeat failure.
+
+\begin{description}
+  \item[(a) Failure during planning.] After the monitor broadcast the node failure, worker-1 and worker-3 cancelled their current plan calculation, the voter discarded the pending hash sets, and all components entered the Standby state.
+  \item[(b) Failure while idle] As no voting cycle was in progress, there was nothing to cancel or discard, and the components entered the Standby state directly.
+\end{description}
+
+In both cases, the subsequent behavior was identical. Worker-2 aborted its start-up, exited and was restarted by Docker according to its restart policy, which resulted in a continuous restart loop. Since worker-2 never completed its start-up, it never published its recovery message. All other components remained in the Standby state waiting for this message, and the system stalled completely, although worker-1 and worker-3 were still operational. This confirms the expected result: a single node fails to recover blocks the entire cluster, as the design defines no limit on how long the Standby state may last.
 
 \subsubsection{Test case 5: Unsuccessful node initialization}
 
