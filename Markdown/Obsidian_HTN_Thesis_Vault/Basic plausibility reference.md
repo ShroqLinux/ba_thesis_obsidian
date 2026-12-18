@@ -85,4 +85,9 @@ Three synchronization points bound these differences:
 2. **sync2:** follows the computation, as worker nodes may finish at different times.
 3. **sync3:** lies between the voter's resolution and the decision on how its result is used.
 
+to be summarized:
 Not all data requires the same degree of consistency. The global state determines which tasks are selected and must therefore be identical at all worker nodes. For local data, a weaker form of consistency is sufficient: the worker nodes are located on the same drone and observe the same environment at nearly the same time, so their readings can be assumed to be close to each other without being identical. Synchronizing them further is not only unnecessary but would also reduce the independence of the worker nodes, since a single faulty reading could then affect all of them. Small deviations are therefore accepted as part of normal operation, whereas large deviations indicate a fault.
+
+new:
+
+The voter receives a task plan from each of the three worker nodes and has to decide whether they agree. A task plan is an ordered sequence of tasks with their parameters, and these two parts call for different criteria. The tasks are selected based on the global state, so fault-free worker nodes must arrive at the same sequence. The parameters, in contrast, may depend on local data and can differ slightly even without a fault. Requiring complete plans to be identical would therefore reject fault-free worker nodes, whereas ignoring the parameters would leave faulty values undetected. For this reason, the voter compares the plans task by task: the task identifiers must match exactly, while the parameters must agree within a tolerance.
