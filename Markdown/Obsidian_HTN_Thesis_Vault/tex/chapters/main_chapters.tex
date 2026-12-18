@@ -1,7 +1,5 @@
 \chapter{Concept of a Redundant HTN Planning Architecture}
 
-
-
 \section{Technical Problem Definition}
 
 HTN planning and replication-based redundancy are established on their own, but combining them raises a problem neither addresses in isolation: a faulty plan can only be detected and outvoted if fault-free planners produce comparable plans. The concept for a redundant planning cluster developed in this thesis is designed around this requirement. The concept is developed top-down: the planning cluster is first considered as a single unit with a defined goal, and is then refined into the functions it must provide and the components that carry them out. Design decisions are thereby derived from the goal of the cluster rather than from a predefined set of components.
@@ -67,7 +65,7 @@ Active is the expected system behavior during normal operation where the system 
 
 \section{Functional Logic}
 
-For functional logic, the basis for TMR is to use a voter to mask faults. This means that during normal operation, the system runs in voting cycles. The input data is distributed to all worker nodes, which process it in parallel; their results are passed to the voter and the output is forwarded.
+For functional logic, the basis for TMR is to use a voter to mask faults. This means that during normal operation, the system runs in voting cycles. The input data is distributed to all worker nodes, which process it in parallel; their results are passed to the voter and the output is forwarded. Figure~\ref{fig:voting-cycle-general} shows the general voting cycle of a TMR cluster. The input is synchronized and then distributed to all three worker nodes, which process it in parallel. Once all three results are available, the voter resolves them into a single input.
 
 \input{figures/voting_cycle_general}
 
