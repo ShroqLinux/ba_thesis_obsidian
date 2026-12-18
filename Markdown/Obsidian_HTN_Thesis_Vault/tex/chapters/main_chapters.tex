@@ -4,7 +4,7 @@
 
 \section{Technical Problem Definition}
 
-HTN planning and replication-based redundancy are established on their own, but combining them raises a problem neither addresses in isolation: replicated planners only add fault tolerance if they produce comparable plans. The concept for a redundant planning cluster developed in this thesis is designed around this requirement. The concept is developed top-down: the planning cluster is first considered as a single unit with a defined goal, and is then refined into the functions it must provide and the components that carry them out. Design decisions are thereby derived from the goal of the cluster rather than from a predefined set of components.
+HTN planning and replication-based redundancy are established on their own, but combining them raises a problem neither addresses in isolation: a faulty plan can only be detected and outvoted if fault-free planners produce comparable plans. The concept for a redundant planning cluster developed in this thesis is designed around this requirement. The concept is developed top-down: the planning cluster is first considered as a single unit with a defined goal, and is then refined into the functions it must provide and the components that carry them out. Design decisions are thereby derived from the goal of the cluster rather than from a predefined set of components.
 
 A first step is to define the boundary of the system of interest, which is required to specify the system-level goal. Figure~\ref{fig:ipo-model} shows it as an input--process--output (IPO) model: input would come from other systems, e.g. sensors, sub-systems, etc., and needs to be received by the process. The process then passes forward its output to other sub-systems, e.g. actuators.
 
@@ -25,10 +25,6 @@ Before the concept is developed, it is necessary to define what assumptions it m
     with SHOP, and the same input always produces the same task plan. Only
     then can the voter treat identical plans as correct and any deviation
     as a fault.
-
-  \item[Identical inputs.] All planner nodes receive the same initial state
-    and goal. Determinism only leads to matching plans if the inputs match;
-    otherwise healthy nodes could disagree.
 
   \item[Static triplex.] The cluster consists of three planner nodes that
     are fixed at design time. No node joins during operation; a node can
