@@ -69,3 +69,20 @@ Both voter and score are necessary for different purposes. Voter detects which n
 - [ ] Choose the local state variables and their ε
 - [ ] Define what happens after the voter reports a failure
 - [ ] Define how a worker with an outdated state version is handled
+
+Note 18/12
+
+## Global and local states
+
+To keep worker nodes consistent, the concept separates two kinds of state:
+
+- **Global state:** mission-critical data, synchronized by the dispatcher so that all worker nodes plan on the same basis.
+- **Local state:** non-mission-critical sensor data that each worker node reads itself. Values and timing may differ slightly, amplified by hardware delays (e.g. memory access, bus contention) [@oliveira_shared_2024] and varying computation times.
+
+Three synchronization points bound these differences:
+
+1. **sync1:** the dispatcher distributes the global state, and worker nodes read local data within a bounded time window, assuming a synchronized local time base.
+2. **sync2:** follows the computation, as worker nodes may finish at different times.
+3. **sync3:** lies between the voter's resolution and the decision on how its result is used.
+
+Not all data requires the same degree of consistency. The global state determines which tasks are selected and must therefore be identical at all worker nodes. For local data, a weaker form of consistency is sufficient: the worker nodes are located on the same drone and observe the same environment at nearly the same time, so their readings can be assumed to be close to each other without being identical. Synchronizing them further is not only unnecessary but would also reduce the independence of the worker nodes, since a single faulty reading could then affect all of them. Small deviations are therefore accepted as part of normal operation, whereas large deviations indicate a fault.
