@@ -1,0 +1,167 @@
+% =====================================================================
+% figure_styles.tex -- shared formatting for all figures of the thesis
+%
+% Load ONCE in the preamble of main.tex, after forest is loaded:
+%     \input{figures/figure_styles}
+%
+% Remove from main.tex (now defined here):
+%   - the \forestset{...} block with compound / primitive / method
+%   - \htnpre   (\htntask and \htnfact stay in main.tex)
+%
+% Every tikzpicture starts with the key  fig :
+%     \begin{tikzpicture}[fig]            or   [fig, x=1cm, y=0.7cm]
+% =====================================================================
+
+% ---------------- Font sizes ------------------------------------------
+% Relative to the 12pt body text: \small = 10.95pt, \footnotesize = 10pt.
+% Change these two lines to resize the text in every figure at once.
+\newcommand{\figfont}{\small}            % names: components, nodes, states, tasks
+\newcommand{\fignotefont}{\footnotesize} % annotations: messages, notes, legends
+
+% ---------------- Colours ---------------------------------------------
+\colorlet{figctrl}{blue!6}          % control plane components
+\colorlet{figctrlbg}{blue!2}        % control plane background
+\colorlet{figdata}{orange!8}        % data plane components
+\colorlet{figdatabg}{orange!2}      % data plane background
+\colorlet{figneutral}{black!8}      % activities, broker, neutral boxes
+\colorlet{figbad}{red!12}           % failure: fill
+\colorlet{figbadline}{red!60!black} % failure: line and text
+\colorlet{figgood}{green!12}        % success: fill
+\colorlet{figgoodline}{green!45!black}
+\colorlet{figaccent}{blue!50!black} % synchronisation points, gates
+\colorlet{figmuted}{black!60}       % secondary text
+\colorlet{figidle}{black!40}        % inactive or unused elements
+
+% ---------------- TikZ styles -----------------------------------------
+\tikzset{
+  % single line spacing inside nodes (\onehalfspacing would otherwise
+  % stretch every multi-line label)
+  singlespace/.style={execute at begin node={\def\baselinestretch{1}\selectfont}},
+  % base style of every figure
+  fig/.style        ={>=latex, font=\figfont, singlespace},
+  % --- fills (combine with a shape style, e.g. [comp, ctrl]) ---
+  ctrl/.style       ={fill=figctrl},
+  data/.style       ={fill=figdata},
+  neutral/.style    ={fill=figneutral},
+  ext/.style        ={fill=white, dashed},
+  bad/.style        ={fill=figbad, draw=figbadline},
+  good/.style       ={fill=figgood, draw=figgoodline},
+  idle/.style       ={fill=black!3, draw=black!30, text=figidle},
+  % --- text ---
+  note/.style       ={font=\fignotefont, align=center},
+  muted/.style      ={text=figmuted},
+  badtext/.style    ={text=figbadline},
+  % --- boxes ---
+  comp/.style       ={draw, thick, rounded corners=4pt, align=center,
+                      minimum width=2.4cm, minimum height=1.0cm, inner sep=3pt},
+  plane/.style      ={draw, thick, rounded corners=10pt},
+  planelbl/.style   ={font=\figfont\bfseries, anchor=north west},
+  result/.style     ={draw, rounded corners=3pt, font=\fignotefont, align=center,
+                      inner sep=4pt},
+  cell/.style       ={draw, minimum width=0.62cm, minimum height=0.5cm,
+                      inner sep=0pt, font=\fignotefont},
+  % --- connections ---
+  flow/.style       ={->, thick},
+  fault/.style      ={->, thick, figbadline},
+  % --- UML sequence diagrams ---
+  head/.style       ={draw, thick, rounded corners=4pt, align=center,
+                      minimum width=1.9cm, minimum height=0.85cm, inner sep=2pt},
+  life/.style       ={dashed, black!45},
+  lifeoff/.style    ={dashed, black!20},
+  msg/.style        ={->, thick},
+  reply/.style      ={->, thick, dashed},
+  mlbl/.style       ={font=\fignotefont, fill=white, inner sep=1pt},
+  exec/.style       ={draw, fill=figneutral, rounded corners=2pt, align=center,
+                      font=\fignotefont, inner sep=2pt, minimum width=1.7cm},
+  rcv/.style        ={circle, fill=black, inner sep=0pt, minimum size=3pt},
+  relay/.style      ={draw, fill=white, inner sep=0pt, minimum size=4.5pt},
+  syncl/.style      ={figaccent, dashed, thick},
+  synct/.style      ={font=\fignotefont\itshape, text=figaccent},
+  phase/.style      ={font=\fignotefont\bfseries, rotate=90, text=figmuted},
+  phasesep/.style   ={black!35, thin},
+  dur/.style        ={black!60, thin},
+  durlbl/.style     ={font=\fignotefont, text=figmuted, anchor=east, align=right},
+  % --- UML activity and state diagrams ---
+  action/.style     ={draw, thick, rounded corners=6pt, fill=figctrl, align=center,
+                      minimum width=2.4cm, minimum height=0.9cm, inner sep=2pt},
+  umlstate/.style   ={draw, thick, rounded corners=8pt, fill=figctrl, align=center,
+                      minimum width=2.8cm, minimum height=1.0cm},
+  umlstart/.style   ={circle, fill=black, inner sep=0pt, minimum size=9pt},
+  umlend/.style     ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
+                      path picture={\fill (path picture bounding box.center)
+                                    circle (3.5pt);}},
+  decision/.style   ={diamond, draw, thick, aspect=1, inner sep=0pt,
+                      minimum size=0.85cm},
+  forkbar/.style    ={fill=black, minimum width=4pt, inner sep=0pt},
+  trans/.style      ={->, thick},
+  tlbl/.style       ={font=\fignotefont, align=center},
+  % --- voter and plan figures ---
+  task/.style       ={draw, thick, rounded corners=3pt, fill=figdata,
+                      minimum width=2.9cm, minimum height=0.7cm, font=\figfont\itshape},
+  status/.style     ={draw, rounded corners=2pt, minimum width=2.9cm,
+                      minimum height=0.55cm, font=\fignotefont},
+  skip/.style       ={status, fill=black!4, draw=black!35, text=figmuted},
+  rowlbl/.style     ={font=\fignotefont\bfseries, anchor=east, text=figmuted, align=right},
+  nodelbl/.style    ={font=\figfont\bfseries, anchor=east},
+  hashfn/.style     ={draw, thick, rounded corners=3pt, fill=figneutral, align=center,
+                      minimum width=1.2cm, minimum height=0.55cm, font=\fignotefont},
+  voterbox/.style   ={comp, ctrl, minimum width=2.4cm, minimum height=3.6cm},
+  % --- numbered badges (order of execution) ---
+  stepno/.style     ={circle, fill=figgoodline, text=white,
+                      font=\fignotefont\bfseries, inner sep=0pt, minimum size=13pt},
+}
+
+% ---------------- forest styles (HTN trees) ---------------------------
+\forestset{
+  compound/.style ={draw, double, fill=figctrl},
+  primitive/.style={draw, fill=white},
+  method/.style   ={draw, dashed, fill=figdata},
+  % method or task that the planner does not use
+  notused/.style  ={draw=black!30, text=figidle, fill=black!3,
+                    edge={draw=black!30, thick, dashed}},
+  % common layout of all HTN trees (top-down)
+  htn tree/.style ={for tree={
+      singlespace, font=\figfont, align=center, inner sep=3pt, rounded corners=2pt,
+      minimum height=0.7cm, l sep=0.8cm, s sep=0.4cm,
+      edge={draw=black!60, thick},
+      parent anchor=south, child anchor=north}},
+  % highlighted edges of a chosen decomposition
+  chosen/.style   ={for tree={edge={draw=figgoodline, very thick}}},
+}
+
+% ---------------- Helper commands -------------------------------------
+% precondition of an HTN method, used inside a forest node
+\providecommand{\htnpre}{}
+\renewcommand{\htnpre}[1]{\\[-1pt]{\fignotefont\itshape pre: #1}}
+
+% legend of the HTN trees
+\newcommand{\htnlegend}{%
+  \begin{tikzpicture}[fig, font=\fignotefont,
+      every node/.style={inner sep=2pt, rounded corners=2pt}]
+    \node[draw, double, fill=figctrl] (c) {compound task};
+    \node[draw, fill=white, right=6pt of c] (p) {primitive task};
+    \node[draw, dashed, fill=figdata, right=6pt of p] {method (with precondition)};
+  \end{tikzpicture}}
+
+% one entry in a function list: bullet with hanging indent
+\newcommand{\figitem}[1]{\par\hangindent=1em\hangafter=1\noindent
+  \makebox[1em][l]{\textbullet}#1}
+
+% red cross marking a failure, centred on the given coordinate
+\newcommand{\figcross}[1]{%
+  \draw[figbadline, very thick] #1 ++(-4pt,-4pt) -- ++(8pt,8pt)
+                                   ++(-8pt,0) -- ++(8pt,-8pt);}
+
+% duration bracket left of a lifeline: {x}{y top}{y bottom}{label}
+\newcommand{\figdur}[4]{%
+  \draw[dur] (#1,#2) ++(1.5mm,0) -- (#1,#2) -- (#1,#3) -- ++(1.5mm,0);
+  \node[durlbl, xshift=-0.5mm] at (#1,{0.5*(#2)+0.5*(#3)}) {#4};}
+
+% UML ball-and-socket notation: provided (ball) and required (socket)
+\newcommand{\figball}[1]{\draw[thick, fill=white] #1 circle (0.11);}
+\newcommand{\figsocket}[3]{\draw[thick] #1 ++(#2:0.19) arc (#2:#3:0.19);}
+% small UML component icon
+\newcommand{\figcompicon}[1]{%
+  \draw[fill=white] #1 ++(-0.12,-0.17) rectangle ++(0.3,0.34);
+  \draw[fill=white] #1 ++(-0.2,0.04)  rectangle ++(0.16,0.07);
+  \draw[fill=white] #1 ++(-0.2,-0.11) rectangle ++(0.16,0.07);}
