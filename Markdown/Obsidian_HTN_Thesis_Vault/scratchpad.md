@@ -91,3 +91,9 @@ Not all data requires the same degree of consistency. The global state determine
 new:
 
 The voter receives a task plan from each of the three worker nodes and has to decide whether they agree. A task plan is an ordered sequence of tasks with their parameters, and these two parts call for different criteria. The tasks are selected based on the global state, so fault-free worker nodes must arrive at the same sequence. The parameters, in contrast, may depend on local data and can differ slightly even without a fault. Requiring complete plans to be identical would therefore reject fault-free worker nodes, whereas ignoring the parameters would leave faulty values undetected. For this reason, the voter compares the plans task by task: the task identifiers must match exactly, while the parameters must agree within a tolerance.
+
+Each primitive task can therefore be assigned a unique identifier, and for each of its parameters it can be specified how the voter compares it. Parameters taken from the global state must match exactly, whereas parameters derived from local data are compared within a tolerance suited to their type.
+
+Exact comparison of global parameters assumes that all worker nodes use the same number format and the same implementation, so that a distributed value is represented identically at each node. In practice, dissimilar hardware or software may introduce small rounding differences, which could be accommodated by permitting a deviation of a few least significant bits (LSB). This is not considered further here.
+
+limitations: identical software and hardware means that a design fault would affect all workers in the same way, and the voter couldn't detect it.
