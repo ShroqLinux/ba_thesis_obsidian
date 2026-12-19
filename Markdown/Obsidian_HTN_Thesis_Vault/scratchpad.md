@@ -97,3 +97,7 @@ Each primitive task can therefore be assigned a unique identifier, and for each 
 Exact comparison of global parameters assumes that all worker nodes use the same number format and the same implementation, so that a distributed value is represented identically at each node. In practice, dissimilar hardware or software may introduce small rounding differences, which could be accommodated by permitting a deviation of a few least significant bits (LSB). This is not considered further here.
 
 limitations: identical software and hardware means that a design fault would affect all workers in the same way, and the voter couldn't detect it.
+
+to do: introduce concept of what was mission-critical means in introdction section
+
+For local parameters, the voter must distinguish expected variation from a fault. This requires two definitions for each parameter: how the difference between two values is measured, and up to which limit it is accepted.
