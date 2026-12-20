@@ -1,0 +1,47 @@
+% Data sources and internal logic of a worker node
+% Requires: tikz. Include with \input{figures/worker_data}
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex, font=\footnotesize,
+      box/.style  ={draw, thick, rounded corners=3pt, align=center, inner sep=3pt,
+                    minimum width=1.9cm, minimum height=0.95cm},
+      ctrl/.style ={fill=blue!6},
+      data/.style ={fill=orange!8},
+      state/.style={box, fill=white},
+      flow/.style ={->, thick},
+      lbl/.style  ={align=center, inner sep=2pt},
+    ]
+    % Frames: drone and worker node
+    \draw[thick, dashed, rounded corners=8pt, black!50] (-1.2,-2.35) rectangle (13.85,2.6);
+    \node[anchor=south west, text=black!60, font=\footnotesize\bfseries] at (-1.1,-2.25) {Drone};
+    \draw[thick, rounded corners=6pt, fill=orange!8] (4.85,-2.05) rectangle (10.6,2.4);
+    \node[anchor=north, font=\footnotesize\bfseries] at (7.72,2.3) {Worker node (one of three)};
+
+    % External source
+    \node[box, dashed, fill=white] (base) at (0,4.1) {Base station};
+
+    % On-board components
+    \node[box, fill=black!8] (ant)  at (0,0.7)     {Antenna};
+    \node[box, ctrl]         (disp) at (2.65,0.7)  {Dispatcher};
+    \node[box, fill=black!8] (sens) at (2.65,-1.2) {Own sensors\\(e.g.\ position,\\heading)};
+    \node[box, ctrl]         (vote) at (12.75,-0.25) {Voter};
+
+    % Worker node
+    \node[state] (glob) at (6.05,0.7)  {Global\\state};
+    \node[state] (loc)  at (6.05,-1.2) {Local\\state};
+    \node[state, minimum width=1.3cm, minimum height=2.85cm] (plan) at (9.6,-0.25) {HTN\\planner};
+
+    % Data flow
+    \draw[flow] (base) -- node[lbl, right, pos=0.25] {mission-critical data} (ant);
+    \draw[flow] (ant)  -- (disp);
+    \draw[flow] (disp) -- node[lbl, above, pos=0.4] {\(sync1\)} (glob);
+    \draw[flow] (sens) -- (loc);
+    \draw[flow] (glob) -- node[lbl, above] {task\\selection}
+                          node[lbl, below] {global\\parameters} (glob -| plan.west);
+    \draw[flow] (loc)  -- node[lbl, above] {local\\parameters} (loc -| plan.west);
+    \draw[flow] (plan) -- node[lbl, above, pos=0.6] {task\\plan} (vote);
+  \end{tikzpicture}
+  \caption{Data sources of a worker node. The global state is distributed by the dispatcher, while the local state is obtained from the worker node's own sensors.}
+  \label{fig:worker-data}
+\end{figure}

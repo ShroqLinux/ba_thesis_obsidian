@@ -167,3 +167,5 @@ sequenceDiagram
     W-->>D: ready
     D->>D: restart cycle
 ```
+
+Need transition from local / global worker logic to rule check
