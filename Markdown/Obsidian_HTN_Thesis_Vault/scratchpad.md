@@ -101,3 +101,5 @@ limitations: identical software and hardware means that a design fault would aff
 to do: introduce concept of what was mission-critical means in introdction section
 
 For local parameters, the voter must distinguish expected variation from a fault. This requires two definitions for each parameter: how the difference between two values is measured, and up to which limit it is accepted.
+
+Need to change dispatcher logic (plans no longer identical)
