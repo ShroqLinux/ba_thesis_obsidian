@@ -103,3 +103,67 @@ to do: introduce concept of what was mission-critical means in introdction secti
 For local parameters, the voter must distinguish expected variation from a fault. This requires two definitions for each parameter: how the difference between two values is measured, and up to which limit it is accepted.
 
 Need to change dispatcher logic (plans no longer identical)
+
+## Revised changes
+
+```mermaid
+flowchart LR
+    subgraph OLD["Before"]
+        direction TB
+        O1["Identical input<br/>for all workers"] --> O2["Identical task plans"]
+        O2 --> O3["Voter compares hashes"]
+        O3 --> O4["Any difference = fault"]
+    end
+    subgraph NEW["Revised"]
+        direction TB
+        G["Global state<br/>synced by dispatcher"] --> T["Task selection"]
+        L["Local state<br/>own sensors per worker"] --> P["Local task parameters"]
+        T --> X["Voter: exact match<br/>task IDs, global parameters"]
+        P --> I["Voter: inexact match<br/>d(x_i, x_med) ≤ ε"]
+        X --> R["Majority: result with x_med<br/>No majority: failure"]
+        I --> R
+    end
+    OLD ==> NEW
+```
+
+## Interaction model
+
+```mermaid
+sequenceDiagram
+    participant S as Data sources
+    participant D as Dispatcher
+    participant W as Worker nodes (x3)
+    participant V as Voter
+    participant M as Monitor
+    participant A as Downstream systems
+
+    Note over D,A: Active
+    loop Periodically
+        W->>M: heartbeat
+    end
+    S->>D: mission-critical data
+    D->>W: global state and goal
+    Note over D,W: sync1
+    W->>W: read own sensors (local state)
+    W->>W: compute task plan
+    W->>V: task plan
+    Note over W,V: sync2
+    V->>V: compare tasks and parameters
+    V->>D: vote result
+    Note over D,V: sync3
+    alt result usable
+        D->>A: voted task plan
+    else no majority
+        D->>D: discard result
+    end
+
+    Note over D,A: Failure of a worker node
+    M->>M: heartbeat timeout
+    M-->>D: halt
+    M-->>V: halt, clear state
+    M-->>W: halt, clear state
+    Note over D,A: Standby until the node has restarted
+    W-->>M: ready
+    W-->>D: ready
+    D->>D: restart cycle
+```
