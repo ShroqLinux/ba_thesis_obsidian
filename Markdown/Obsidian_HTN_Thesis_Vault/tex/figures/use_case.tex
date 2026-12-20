@@ -22,15 +22,15 @@
       },
     ]
     % ---------------- System boundary ----------------
-    \draw[boundary] (0,-2.5) rectangle (7.9,2.5);
+    \draw[boundary] (0,-2.5) rectangle (9.8,2.5);
     \node[boundlbl] at (0.15,2.42) {Unmanned platform};
 
     % ---------------- Use cases ----------------
-    \node[usecase] (sead)   at (1.75, 0.3) {Suppress enemy\\air defense};
-    \node[usecase] (plan)   at (1.75,-1.6) {Plan tasks\\onboard (HTN)};
-    \node[usecase] (locate) at (6.0, 1.6)  {Locate radar};
-    \node[usecase] (supp)   at (6.0, 0.0)  {Disrupt / destroy\\radar};
-    \node[usecase] (recov)  at (6.0,-1.6)  {Recover from node\\failure (TMR)};
+    \node[usecase] (sead)   at (2.0, 0.3) {Suppress enemy\\air defense};
+    \node[usecase] (plan)   at (2.0,-1.6) {Plan tasks\\onboard (HTN)};
+    \node[usecase] (locate) at (7.6, 1.6)  {Locate radar};
+    \node[usecase] (supp)   at (7.6, 0.0)  {Disrupt / destroy\\radar};
+    \node[usecase] (recov)  at (7.6,-1.6)  {Tolerate node\\failure (TMR)};
 
     % include / extend relations
     \draw[dep] (sead) -- node[stereo, pos=0.5, right] {«include»} (plan);
@@ -39,24 +39,24 @@
     \draw[dep] (recov) -- node[stereo, pos=0.5, above] {«extend»} (plan);
 
     % ---------------- Actors ----------------
-    % Friendly (primary) actors on the left
+    % Blue (primary) actors on the left
     \pic at (-1.3, 0.8) {actor};
     \node[align=center] (cmd) at (-1.3, 0.1) {Mission\\command};
     \pic at (-1.3,-1.5) {actor};
-    \node[align=center] (ac) at (-1.3,-2.2) {Friendly\\aircraft};
+    \node[align=center] (ac) at (-1.3,-2.2) {Blue\\aircraft};
 
     % External actor on the right
-    \pic at (9.2, 0.8) {actor};
-    \node[align=center] (ead) at (9.2, 0.1) {Enemy\\air defense};
+    \pic at (11.1, 0.8) {actor};
+    \node[align=center] (ead) at (11.1, 0.1) {Red\\air defense};
 
     % ---------------- Associations ----------------
     \draw[assoc] (-1.02, 1.04) -- (sead.west);
     \draw[assoc] (-1.02,-1.26) -- (sead.south west);
-    \draw[assoc] (8.92, 1.04) -- (locate.east);
-    \draw[assoc] (8.92, 1.04) -- (supp.east);
+    \draw[assoc] (10.82, 1.04) -- (locate.east);
+    \draw[assoc] (10.82, 1.04) -- (supp.east);
   \end{tikzpicture}
 
   \caption[UML use case diagram of the SEAD use case]{%
-    SEAD use case: onboard HTN planning, extended by TMR-based recovery from planner node failure.}
+    SEAD use case: onboard HTN planning, extended by TMR-based tolerance of planner node failures.}
   \label{fig:use-case}
 \end{figure}
