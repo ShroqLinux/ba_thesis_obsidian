@@ -168,7 +168,7 @@ sequenceDiagram
     D->>D: restart cycle
 ```
 
-Need transition from local / global worker logic to rule check
+Add intro for sync points
 
 change all sections (7 places) where hashes were mentioned. DONE.    Test cases need to be rewritten
 
