@@ -1,0 +1,133 @@
+% Component interfaces (UML component diagram, ball-and-socket notation)
+% include with \input{figures/interfaces}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  % provided interface (ball) and required interface (socket)
+  \newcommand{\ball}[1]{\draw[thick, fill=white] #1 circle (0.11);}
+  \newcommand{\sock}[3]{\draw[thick] #1 ++(#2:0.19) arc (#2:#3:0.19);}
+  % small UML component icon
+  \newcommand{\compicon}[1]{%
+    \draw[fill=white] #1 ++(-0.12,-0.17) rectangle ++(0.3,0.34);
+    \draw[fill=white] #1 ++(-0.2,0.04) rectangle ++(0.16,0.07);
+    \draw[fill=white] #1 ++(-0.2,-0.11) rectangle ++(0.16,0.07);}
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      hdr/.style ={draw, thick, minimum width=4.2cm, minimum height=0.6cm,
+                   font=\footnotesize\bfseries, anchor=north,
+                   text width=3.7cm, inner xsep=0.1cm, align=left},
+      body/.style={draw, thick, text width=3.9cm, minimum width=4.2cm,
+                   inner sep=4pt, anchor=north, align=left,
+                   font=\scriptsize\ttfamily},
+      ctrl/.style={fill=blue!6},
+      data/.style={fill=orange!8},
+      wire/.style={thick},
+      ilbl/.style={font=\scriptsize},
+    ]
+    % ---------------- Components ----------------
+    % Dispatcher (top left)
+    \node[hdr, ctrl]  (dh) at (0,0)  {Dispatcher};
+    \node[body, ctrl, minimum height=2.75cm] (db) at (dh.south) {%
+      receive\_input()\\ distribute\_input()\\ decide\_result()\\
+      forward\_plan()\\ discard\_result()\\ halt\_cycle()\\ restart\_cycle()};
+    \compicon{([xshift=-0.35cm]dh.east)}
+
+    % Voter (top right)
+    \node[hdr, ctrl]  (vh) at (8.4,0) {Voter};
+    \node[body, ctrl, minimum height=2.75cm] (vb) at (vh.south) {%
+      receive\_plans()\\ vote\_majority()\\ send\_result()\\ clear\_state()};
+    \compicon{([xshift=-0.35cm]vh.east)}
+
+    % Worker nodes (bottom left), shown as stack
+    \foreach \d in {0.14,0.07}
+      \draw[thick, fill=orange!8] (-2.1+\d,-5.8+\d) rectangle (2.1+\d,-8.8+\d);
+    \node[hdr, data]  (wh) at (0,-5.8) {Worker nodes (\(\times 3\))};
+    \node[body, data, minimum height=2.4cm] (wb) at (wh.south) {%
+      receive\_input()\\ compute\_plan()\\ send\_plan()\\
+      send\_heartbeat()\\ clear\_state()\\ send\_ready()};
+    \compicon{([xshift=-0.35cm]wh.east)}
+
+    % Monitor (bottom right)
+    \node[hdr, ctrl]  (mh) at (8.4,-5.8) {Monitor};
+    \node[body, ctrl, minimum height=2.4cm] (mb) at (mh.south) {%
+      receive\_heartbeat()\\ watchdog\_timer()\\ declare\_failure()\\
+      broadcast\_halt()\\ receive\_ready()};
+    \compicon{([xshift=-0.35cm]mh.east)}
+
+    % ---------------- Assembly connectors ----------------
+    % Input data (external) -> Dispatcher
+    \draw[wire] (-2.1,-1.5) -- (-3.15,-1.5);
+    \sock{(-3.34,-1.5)}{-90}{90}
+    \node[ilbl, anchor=south] at (-3.2,-1.25) {input data};
+
+    % Dispatcher -> downstream systems: final task plan
+    \draw[wire] (1.3,0) -- (1.3,0.6);
+    \ball{(1.3,0.71)}
+    \node[ilbl, anchor=west] at (1.5,0.75) {final task plan};
+
+    % Dispatcher -> worker nodes: initial state and goal
+    \draw[wire] (-1.0,-3.35) -- (-1.0,-4.44);
+    \ball{(-1.0,-4.55)}
+    \draw[wire] (-1.0,-5.66) -- (-1.0,-4.74);
+    \sock{(-1.0,-4.55)}{180}{360}
+    \node[ilbl, anchor=east, align=right] at (-1.3,-4.55) {initial state,\\goal};
+
+    % Voter provides the vote result; its recipient is left open
+    % (depends on the implementation of the voter)
+    \draw[wire] (9.7,0) -- (9.7,0.6);
+    \ball{(9.7,0.71)}
+    \node[ilbl, anchor=south] at (9.7,0.9) {vote result};
+
+    % Worker nodes -> voter: task plan
+    \draw[wire] (2.1,-6.7) -- (4.6,-6.7) -- (4.6,-1.9) -- (5.49,-1.9);
+    \ball{(5.6,-1.9)}
+    \draw[wire] (6.3,-1.9) -- (5.79,-1.9);
+    \sock{(5.6,-1.9)}{-90}{90}
+    \node[ilbl, anchor=south] at (5.45,-1.7) {task plan};
+
+    % Worker nodes -> monitor: heartbeat
+    \draw[wire] (2.1,-7.6) -- (5.09,-7.6);
+    \ball{(5.2,-7.6)}
+    \draw[wire] (6.3,-7.6) -- (5.39,-7.6);
+    \sock{(5.2,-7.6)}{-90}{90}
+    \node[ilbl, anchor=south] at (5.2,-7.4) {heartbeat};
+
+    % ---------------- Broadcast interfaces (halt, ready) ----------------
+    % Monitor provides halt, requires ready
+    \draw[wire] (10.5,-7.0) -- (11.1,-7.0);
+    \ball{(11.21,-7.0)}
+    \node[ilbl, anchor=south] at (11.21,-6.8) {halt};
+    \draw[wire] (8.4,-8.8) -- (8.4,-9.3);
+    \sock{(8.4,-9.49)}{0}{180}
+    \node[ilbl, anchor=north] at (8.4,-9.55) {ready};
+
+    % Worker nodes provide ready, require halt
+    \draw[wire] (0.9,-8.8) -- (0.9,-9.3);
+    \ball{(0.9,-9.41)}
+    \node[ilbl, anchor=north] at (0.9,-9.55) {ready};
+    \draw[wire] (-0.9,-8.8) -- (-0.9,-9.3);
+    \sock{(-0.9,-9.49)}{0}{180}
+    \node[ilbl, anchor=north] at (-0.9,-9.55) {halt};
+
+    % Dispatcher requires halt and ready
+    \draw[wire] (-1.3,0) -- (-1.3,0.5);
+    \sock{(-1.3,0.69)}{180}{360}
+    \node[ilbl, anchor=south] at (-1.3,0.9) {halt};
+    \draw[wire] (0,0) -- (0,0.5);
+    \sock{(0,0.69)}{180}{360}
+    \node[ilbl, anchor=south] at (0,0.9) {ready};
+
+    % Voter requires halt
+    \draw[wire] (8.4,0) -- (8.4,0.5);
+    \sock{(8.4,0.69)}{180}{360}
+    \node[ilbl, anchor=south] at (8.4,0.9) {halt};
+  \end{tikzpicture}
+
+  \caption[Component interfaces of the TMR cluster]{%
+    Component interfaces of the TMR cluster. Circles mark provided and
+    half-circles required interfaces; \emph{halt} and \emph{ready} are
+    broadcast and therefore shown as unconnected interfaces. The recipient
+    of the \emph{vote result} depends on the implementation of the voter
+    and is left open.}
+  \label{fig:interfaces}
+\end{figure}

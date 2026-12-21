@@ -1,0 +1,30 @@
+% Input-process-output model
+% include with \input{figures/ipo_model}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    \node[comp]                                    (in)   {Input};
+    \node[comp, ctrl, rounded corners=0pt, minimum width=2.8cm,
+          right=1.6cm of in]                       (proc) {Process};
+    \node[comp, right=1.6cm of proc]               (out)  {Output};
+
+    % side bars: flowchart symbol for a (predefined) process
+    \draw[thick] ([xshift=4pt]proc.north west) -- ([xshift=4pt]proc.south west);
+    \draw[thick] ([xshift=-4pt]proc.north east) -- ([xshift=-4pt]proc.south east);
+
+    \draw[flow] (in)   -- (proc);
+    \draw[flow] (proc) -- (out);
+
+    % example sources and sinks
+    \node[note, muted, below=3pt of in]  {e.g.\ sensors,\\sub-systems};
+    \node[note, muted, below=3pt of out] {e.g.\ actuators,\\sub-systems};
+  \end{tikzpicture}
+
+  \caption[Input--process--output model]{%
+    Input--process--output model. The process receives its input from
+    other systems such as sensors and passes its output on to further
+    sub-systems such as actuators. As the only element between input and
+    output, the process is a SPOF.}
+  \label{fig:ipo-model}
+\end{figure}

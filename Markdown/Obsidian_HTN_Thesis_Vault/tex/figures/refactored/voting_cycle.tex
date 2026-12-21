@@ -1,0 +1,50 @@
+% TMR voting cycle (UML activity diagram)
+% include with \input{figures/voting_cycle}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    % Nodes
+    \node[umlstart] (ini) at (0,0)     {};
+    \node[forkbar, minimum height=2.2cm] (bar) at (2.3,0) {};
+    \node[action, minimum height=1.1cm] (wrk) at (5.1,0) {Worker nodes\\process};
+    \node[action, minimum height=1.1cm] (vot) at (9.0,0) {Voter resolution};
+    \node[decision] (dec) at (12.5,0)  {};
+    \node[umlend]   (fin) at (14.3,0)  {};
+    \node[action, bad, minimum height=1.1cm] (oth) at (12.5,-2.8) {Discard result};
+    \node[umlend]   (fin2) at (14.3,-2.8) {};
+
+    \node[tlbl, above=3pt of dec] {Use vote\\result};
+
+    % Input data distributed to the worker nodes
+    \coordinate (split) at (1.0,0);
+    \draw[thick] (ini) -- (split);
+    \draw[trans] (split) |- ([yshift= 0.7cm]bar.west);
+    \draw[trans] (split) --  (bar.west);
+    \draw[trans] (split) |- ([yshift=-0.7cm]bar.west);
+    \node[tlbl, below=0.85cm of split, anchor=north] {input data};
+
+    % Main flow
+    \draw[trans] (bar) -- (wrk);
+    \draw[trans] (wrk) -- (vot);
+    \draw[trans] (vot) -- (dec);
+    \draw[trans] (dec) -- node[tlbl, above] {yes} (fin);
+    \draw[trans] (dec) -- node[tlbl, right] {no} (oth);
+    \draw[trans] (oth) -- (fin2);
+
+    % Synchronisation points
+    \foreach \x/\name in {3.15/sync1, 7.05/sync2, 11.0/sync3} {
+      \draw[syncl] (\x, 1.5) -- (\x,-1.5);
+      \node[synct, below] at (\x,-1.5) {\name};
+    }
+  \end{tikzpicture}
+
+  \caption[Activity diagram of one TMR voting cycle]{%
+    Activity diagram of one TMR voting cycle. The input data is
+    distributed to all worker nodes, which process it in parallel; their
+    results are passed to the voter. If the vote result can be used, the
+    cycle ends with that result; otherwise the result is discarded. The dashed
+    lines \emph{sync1}--\emph{sync3} mark the synchronization points
+    between the stages.}
+  \label{fig:voting-cycle}
+\end{figure}

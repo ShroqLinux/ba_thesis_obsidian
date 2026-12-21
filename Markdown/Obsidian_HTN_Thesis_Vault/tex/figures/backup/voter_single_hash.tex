@@ -1,0 +1,59 @@
+% Voter design 1: one hash per task plan
+% include with \input{figures/voter_single_hash}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      cell/.style ={draw, minimum width=0.62cm, minimum height=0.5cm,
+                    inner sep=0pt, fill=orange!8, font=\footnotesize},
+      bad/.style  ={cell, fill=red!20, draw=red!60!black},
+      hashf/.style={draw, thick, rounded corners=3pt, fill=black!6,
+                    minimum width=1.2cm, minimum height=0.55cm, font=\footnotesize},
+      hval/.style ={draw, thick, minimum width=0.9cm, minimum height=0.55cm,
+                    fill=white, font=\footnotesize},
+      voter/.style={draw, thick, rounded corners=4pt, fill=blue!6, align=center,
+                    minimum width=2.4cm, minimum height=3.6cm},
+      flow/.style ={->, thick},
+      nlbl/.style ={font=\small\bfseries, anchor=east},
+    ]
+    % ---------------- Task plans of the three nodes ----------------
+    \foreach \n/\y in {A/1.4, B/0, C/-1.4} {
+      \node[nlbl] at (-0.45,\y) {Node \n};
+      \foreach \t/\x in {t_1/0, t_2/0.62, t_3/1.24, t_4/1.86, \dots/2.48, t_n/3.10}
+        \node[cell] (\n\x) at (\x,\y) {$\t$};
+    }
+    % faulty task in node C
+    \node[bad] at (1.24,-1.4) {$t_3$};
+
+    % ---------------- Hashing on each node ----------------
+    \foreach \n/\y in {A/1.4, B/0, C/-1.4} {
+      \node[hashf] (h\n) at (4.65,\y) {hash};
+      \draw[flow] (3.42,\y) -- (h\n);
+    }
+    \node[hval] (vA) at (6.25, 1.4) {$H_A$};
+    \node[hval] (vB) at (6.25, 0)   {$H_B$};
+    \node[hval, draw=red!60!black, text=red!60!black] (vC) at (6.25,-1.4) {$H_C$};
+    \foreach \n in {A,B,C}
+      \draw[flow] (h\n) -- (v\n);
+
+    % ---------------- Voter ----------------
+    \node[voter] (vot) at (9.2,0) {\textbf{Voter}\\[6pt]
+      $H_A = H_B \neq H_C$\\[6pt]{\footnotesize one comparison}\\{\footnotesize $O(1)$}};
+    \foreach \n in {A,B,C}
+      \draw[flow] (v\n) -- (vot.west |- v\n);
+
+    % ---------------- Result ----------------
+    \node[font=\footnotesize, align=center, below=4pt of vot]
+      {node C deviates,\\position of the error unknown};
+
+    % bracket: computed on the worker nodes
+    \draw[black!55] (-0.31,-1.8) -- (-0.31,-1.95) -- (6.7,-1.95) -- (6.7,-1.8);
+    \node[font=\footnotesize, text=black!70, below=1pt] at (3.2,-1.95)
+      {computed on each worker node};
+  \end{tikzpicture}
+
+  \caption{Voter design with one hash per task plan.}
+  \label{fig:voter-single-hash}
+\end{figure}

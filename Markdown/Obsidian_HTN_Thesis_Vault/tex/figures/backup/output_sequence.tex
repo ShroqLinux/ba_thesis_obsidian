@@ -1,0 +1,77 @@
+% End of the voting cycle: verification and plan delivery (UML sequence diagram)
+% include with \input{figures/output_sequence}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=1cm, y=0.7cm,
+      >=latex,
+      font=\footnotesize,
+      head/.style  ={draw, thick, rounded corners=2pt, minimum width=1.75cm,
+                     minimum height=0.85cm, align=center, inner sep=2pt},
+      ext/.style   ={head, fill=black!5, dashed},
+      ctrl/.style  ={head, fill=blue!6},
+      data/.style  ={head, fill=orange!8},
+      life/.style  ={dashed, black!45},
+      msg/.style   ={->, thick},
+      mlbl/.style  ={font=\scriptsize, fill=white, inner sep=1pt},
+      act/.style   ={draw, fill=black!8, align=center, font=\scriptsize,
+                     rounded corners=2pt, inner sep=1.5pt, minimum width=1.5cm},
+      syncl/.style ={blue!50!black, dashed, thick},
+      synct/.style ={font=\scriptsize\itshape, text=blue!50!black, anchor=west},
+    ]
+    % Lifeline positions
+    \def\xa{0} \def\xd{2.4} \def\xp{5.0} \def\xq{7.1} \def\xr{9.2} \def\xv{11.5}
+    \def\ybot{-9.8}
+
+    % Heads
+    \node[ext]  (ac) at (\xa,0) {Actuators};
+    \node[ctrl] (di) at (\xd,0) {Dispatcher};
+    \node[data] (w1) at (\xp,0) {Worker\\node 1};
+    \node[data] (w2) at (\xq,0) {Worker\\node 2};
+    \node[data] (w3) at (\xr,0) {Worker\\node 3};
+    \node[ctrl] (vo) at (\xv,0) {Voter};
+    \foreach \x/\n in {\xa/ac,\xp/w1,\xq/w2,\xr/w3,\xv/vo}
+      \draw[life] (\n.south) -- (\x,\ybot);
+
+    % Dispatcher: passive while planning and verification take place
+    \draw[life] (di.south) -- (\xd,-1.0);
+    \draw[black!30, line width=4pt] (\xd,-1.0) -- (\xd,-6.15);
+    \node[font=\scriptsize\itshape, text=black!55, rotate=90] at (\xd-0.3,-3.6) {passive};
+    \draw[life] (\xd,-6.15) -- (\xd,\ybot);
+
+    % ---------------- Planning ----------------
+    \foreach \x in {\xp,\xq,\xr}
+      \node[act, minimum height=0.8cm] at (\x,-1.4) {compute\\task plan};
+
+    % ---------------- Hashes to the voter ----------------
+    \draw[msg] (\xp,-2.6) -- node[mlbl, above, pos=0.12] {per-task hashes} (\xv,-2.6);
+    \draw[msg] (\xq,-2.95) -- (\xv,-2.95);
+    \draw[msg] (\xr,-3.3) -- (\xv,-3.3);
+    \draw[syncl] (4.1,-3.65) -- (12.4,-3.65);
+    \node[synct] at (12.45,-3.65) {sync2};
+
+    % ---------------- Atomic verification ----------------
+    \node[act, minimum height=0.8cm] at (\xv,-4.45)
+      {compare all\\tasks (atomic)};
+    \draw[syncl] (4.1,-5.2) -- (12.4,-5.2);
+    \node[synct] at (12.45,-5.2) {sync3};
+
+    % ---------------- Confirmation to the worker nodes ----------------
+    \draw[->, thick, dashed] (\xv,-5.75) -- node[mlbl, above, pos=0.16] {confirmation} (\xp,-5.75);
+    \node[circle, fill=black, inner sep=0pt, minimum size=2.5pt] at (\xq,-5.75) {};
+    \node[circle, fill=black, inner sep=0pt, minimum size=2.5pt] at (\xr,-5.75) {};
+
+    % ---------------- Task plans to the dispatcher ----------------
+    \draw[msg] (\xp,-6.5) -- node[mlbl, above, pos=0.5] {task plan} (\xd,-6.5);
+    \draw[msg] (\xq,-6.85) -- (\xd,-6.85);
+    \draw[msg] (\xr,-7.2) -- (\xd,-7.2);
+
+    % ---------------- Selection and delivery ----------------
+    \node[act, minimum width=1.9cm] at (\xd,-8.1) {select one plan\\(identical)};
+    \draw[msg] (\xd,-9.05) -- node[mlbl, above] {task plan} (\xa,-9.05);
+  \end{tikzpicture}
+
+  \caption{End of the voting cycle: verification and delivery of the task plan.}
+  \label{fig:output-sequence}
+\end{figure}

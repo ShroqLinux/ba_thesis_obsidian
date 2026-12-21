@@ -1,0 +1,41 @@
+% Voter design 2: one hash per task (currently not included in a chapter)
+% include with \input{figures/voter_task_hash}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    % ---------------- Task plans and per-task hashes ----------------
+    \foreach \n/\y in {A/1.4, B/0, C/-1.4} {
+      \node[nodelbl] at (-0.45,\y) {Node \n};
+      \foreach \t/\x in {t_1/0, t_2/0.62, t_3/1.24, t_4/1.86, \dots/2.48, t_n/3.10}
+        \node[cell, data] at (\x,\y) {$\t$};
+      \node[hashfn] (h\n) at (4.35,\y) {hash};
+      \draw[flow] (3.42,\y) -- (h\n);
+      \foreach \t/\x in {h_1/5.6, h_2/6.22, h_3/6.84, h_4/7.46, \dots/8.08, h_n/8.70}
+        \node[cell, fill=white] at (\x,\y) {$\t$};
+      \draw[flow] (h\n) -- (5.28,\y);
+    }
+    % faulty task in node C and its deviating hash
+    \node[cell, bad] at (1.24,-1.4) {$t_3$};
+    \node[cell, bad, badtext] at (6.84,-1.4) {$h_3$};
+
+    % column compared by the voter: deviation at task 3
+    \draw[figbadline, dashed, thick, rounded corners=2pt] (6.5,1.8) rectangle (7.18,-1.8);
+
+    % ---------------- Voter ----------------
+    \node[voterbox] (vot) at (10.95,0) {\textbf{Voter}\\[6pt]
+      compares $h_i$\\task by task\\[6pt]{\fignotefont $n$ comparisons}\\{\fignotefont $O(n)$}};
+    \foreach \y in {1.4, 0, -1.4}
+      \draw[flow] (9.02,\y) -- (vot.west |- 0,\y);
+
+    % ---------------- Result ----------------
+    \node[note, below=4pt of vot] {node C deviates\\at task $t_3$};
+
+    % bracket: computed on the worker nodes
+    \draw[figmuted] (-0.31,-1.95) -- (-0.31,-2.1) -- (9.01,-2.1) -- (9.01,-1.95);
+    \node[note, muted, below=1pt] at (4.35,-2.1) {computed on each worker node};
+  \end{tikzpicture}
+
+  \caption{Voter design with one hash per task.}
+  \label{fig:voter-task-hash}
+\end{figure}

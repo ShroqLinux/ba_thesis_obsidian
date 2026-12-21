@@ -1,0 +1,58 @@
+% Test case 3: contradictory initial state propagates through the cluster
+% (architectural view; common mode failure caused by shared input)
+% include with \input{figures/test_contradictory_state}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    % ---------------- Control plane ----------------
+    \draw[plane, fill=figctrlbg] (0,0) rectangle (9.6,2.6);
+    \node[planelbl] at (2.1,2.5) {Control plane};
+    \node[comp, ctrl]       (disp) at (1.9,1.05) {Dispatcher};
+    \node[comp, ctrl, idle] (mon)  at (4.8,1.05) {Monitor};
+    \node[comp, ctrl]       (vot)  at (7.7,1.05) {Voter};
+
+    % ---------------- Data plane ----------------
+    \draw[plane, fill=figdatabg] (0,-5.5) rectangle (11.0,-1.5);
+    \node[planelbl] at (0.2,-1.6) {Data plane};
+    \foreach \d in {0.24,0.12}
+      \node[comp, data, minimum width=2.6cm] at (4.8+\d,-3.0+\d) {};
+    \node[comp, data, minimum width=2.6cm] (plan) at (4.8,-3.0) {Planner nodes};
+    \node[comp, ext, minimum width=2.6cm] (act) at (9.2,-3.0)
+      {Actor nodes\\{\fignotefont\itshape (black box)}};
+
+    % ---------------- Faulty source and contradictory state ----------------
+    \node[comp, bad, minimum width=2.0cm] (src) at (-2.75,1.05)
+      {Sensor\\{\fignotefont\itshape (faulty)}};
+    \node[result, fill=white, align=left, anchor=north] (state) at (-2.75,-0.2)
+      {\textbf{initial state}\\[1pt]
+       \textit{drone-ready}\\
+       \textit{at-base}\\
+       \textcolor{figbadline}{\textit{radar-emitting}}\\
+       \textcolor{figbadline}{\textit{radar-silent}}};
+    \draw[figidle, densely dotted] (state.north) -- (src.south);
+
+    % ---------------- Propagation of the fault ----------------
+    % 1: sensor -> dispatcher
+    \draw[fault] (src.east) -- node[note, above] {input data} (disp.west);
+    % 2: dispatcher -> planner nodes (no check of the initial state)
+    \draw[fault] (disp.south) -- (1.9,-0.75) -| (4.0,-2.26);
+    \node[note, badtext, anchor=south west] at (2.0,-0.72) {initial state, goal};
+    % 3: planner nodes -> voter
+    \draw[fault] (5.6,-2.26) -- (5.6,-0.75) -| (vot.south);
+    \node[note, badtext, anchor=south] at (6.65,-0.72) {identical task plans};
+    % 4: confirmed plan -> actor nodes
+    \draw[fault] (disp.north) -- (1.9,3.15) -| (act.north);
+    \node[note, badtext, anchor=south] at (5.5,3.15) {confirmed task plan};
+
+    % ---------------- Annotations ----------------
+    \node[result, bad, anchor=north] at (4.8,-3.8)
+      {\textit{find-radar}: \textit{m1}\\selected on all nodes};
+    \node[result, bad, anchor=south] at (7.7,1.65) {hashes match:\\plan confirmed};
+    \node[result, bad, anchor=north] at (9.2,-3.8) {plan executed on\\contradictory state};
+  \end{tikzpicture}
+
+  \caption{Test case 3: a contradictory initial state passes through the TMR
+    cluster undetected (common mode failure caused by shared input).}
+  \label{fig:test-contradictory-state}
+\end{figure}

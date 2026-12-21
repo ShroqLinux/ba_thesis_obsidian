@@ -1,0 +1,56 @@
+% Test case: corrupted transmission to the voter (single fault is masked)
+% include with \input{figures/test_corrupted_transmission}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      hcell/.style={draw, minimum width=0.62cm, minimum height=0.5cm,
+                    inner sep=0pt, fill=white, font=\footnotesize},
+      bad/.style  ={fill=red!20, draw=red!60!black, text=red!60!black},
+      flow/.style ={->, thick},
+      nlbl/.style ={font=\small\bfseries, anchor=east},
+      note/.style ={font=\footnotesize, align=center},
+    ]
+    % ---------------- Hash sets as sent by the worker nodes ----------------
+    \foreach \n/\y in {1/1.4, 2/0, 3/-1.4} {
+      \node[nlbl] at (-0.45,\y) {Worker \n};
+      \foreach \t/\x in {h_1/0, h_2/0.62, h_3/1.24, h_4/1.86, \dots/2.48, h_n/3.10}
+        \node[hcell] at (\x,\y) {$\t$};
+    }
+    \node[note, text=black!60] at (1.55,2.0) {as sent (computed correctly)};
+
+    % ---------------- Transmission ----------------
+    \foreach \y in {1.4, 0, -1.4}
+      \draw[flow] (3.45,\y) -- (5.45,\y);
+    \node[note, text=black!60, anchor=south] at (4.45,1.45) {transmission};
+    % corruption on the link of worker 2
+    \draw[red!70!black, very thick] (4.2,0.25) -- (4.5,-0.05) -- (4.35,-0.05) -- (4.65,-0.35);
+    \node[note, text=red!70!black, anchor=north] at (4.45,-0.4) {corrupted};
+
+    % ---------------- Voter ----------------
+    \draw[thick, rounded corners=6pt, fill=blue!6] (5.55,2.55) rectangle (12.15,-2.05);
+    \node[font=\small\bfseries, anchor=north west] at (5.65,2.5) {Voter};
+    \foreach \n/\y in {1/1.4, 2/0, 3/-1.4}
+      \foreach \t/\x in {h_1/6.0, h_2/6.62, h_3/7.24, h_4/7.86, \dots/8.48, h_n/9.10}
+        \node[hcell] at (\x,\y) {$\t$};
+    \node[hcell, bad] at (7.24,0) {$h_3'$};
+    % compared column
+    \draw[red!60!black, dashed, thick, rounded corners=2pt] (6.9,1.8) rectangle (7.58,-1.8);
+
+    % ---------------- Result ----------------
+    \node[note, anchor=west] at (9.6,0.75)
+      {worker 1 = worker 3\\[2pt]\textbf{majority:}\\plan confirmed};
+    \node[note, anchor=west, text=red!60!black] at (9.6,-0.85)
+      {deviation at $h_3$\\attributed to\\worker 2};
+
+    % ---------------- Monitor ----------------
+    \node[note, text=black!60, anchor=north] at (1.55,-1.95)
+      {heartbeats continue: monitor detects no failure};
+  \end{tikzpicture}
+
+  \caption{Test case: a corrupted transmission to the voter is masked, but
+    attributed to a node that has not failed.}
+  \label{fig:test-corrupted-transmission}
+\end{figure}

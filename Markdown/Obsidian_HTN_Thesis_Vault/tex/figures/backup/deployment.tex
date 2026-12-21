@@ -1,0 +1,76 @@
+% Deployment of the proof of concept with Docker Compose
+% include with \input{figures/deployment}
+% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      host/.style ={draw, thick, rounded corners=10pt, fill=black!2},
+      net/.style  ={draw, dashed, rounded corners=6pt, fill=white},
+      lbl/.style  ={font=\small\bfseries, anchor=north west},
+      box/.style  ={draw, thick, rounded corners=4pt, align=center,
+                    minimum width=2.6cm, minimum height=1.05cm, inner sep=3pt},
+      ctrl/.style ={box, fill=blue!6},
+      data/.style ={box, fill=orange!8},
+      broker/.style={box, fill=black!8, minimum width=8cm},
+      web/.style  ={box, fill=green!6},
+      mqtt/.style ={<->, thick, black!70},
+      port/.style ={->, thick},
+      note/.style ={font=\scriptsize, align=center},
+    ]
+    % ---------------- Docker host and Compose network ----------------
+    \draw[host] (0,-6.15) rectangle (15,3.2);
+    \node[lbl] at (2.4,3.1) {Docker host (localhost): Docker Compose project};
+    \draw[net] (0.3,-5.85) rectangle (14.7,2.45);
+    \node[lbl, font=\scriptsize\itshape, anchor=north east] at (14.6,2.4)
+      {Compose bridge network (service names resolve as hostnames)};
+
+    % ---------------- Containers ----------------
+    % Control plane
+    \node[ctrl] (disp) at (5,1.15)  {\textbf{dispatcher}\\[-1pt]{\scriptsize\ttfamily dispatcher.py}};
+    \node[ctrl] (mon)  at (8,1.15)  {\textbf{monitor}\\[-1pt]{\scriptsize\ttfamily monitor.py}};
+    \node[ctrl] (vot)  at (11,1.15) {\textbf{voter}\\[-1pt]{\scriptsize\ttfamily voter.py}};
+
+    % Message broker
+    \node[broker] (mq) at (8,-1.6)
+      {\textbf{mosquitto} (MQTT broker)\\[-1pt]{\scriptsize\ttfamily eclipse-mosquitto:2}{\scriptsize, health check}};
+
+    % Data plane: three redundant planner nodes (worker containers)
+    \node[data] (w1) at (5,-4.35)  {\textbf{worker-1}\\[-1pt]{\scriptsize\ttfamily worker.py}};
+    \node[data] (w2) at (8,-4.35)  {\textbf{worker-2}\\[-1pt]{\scriptsize\ttfamily worker.py}};
+    \node[data] (w3) at (11,-4.35) {\textbf{worker-3}\\[-1pt]{\scriptsize\ttfamily worker.py}};
+
+    % Web interface
+    \node[web] (web) at (1.95,-1.6) {\textbf{web}\\[-1pt]{\scriptsize\ttfamily web/server.py}};
+
+    % ---------------- MQTT connections (TCP 1883 inside the network) ----------------
+    \foreach \n in {disp,mon,vot}
+      \draw[mqtt] (\n.south) -- (\n.south |- mq.north);
+    \foreach \n in {w1,w2,w3}
+      \draw[mqtt] (\n.north) -- (\n.north |- mq.south);
+    \draw[mqtt] (web.east) -- (mq.west);
+    \node[note, anchor=west] at (11.05,-0.25) {MQTT, TCP 1883};
+
+    % ---------------- Published ports ----------------
+    \node[box, fill=white, minimum width=2.4cm] (browser) at (1.95,5.05)
+      {\textbf{Web browser}};
+    \draw[port] (browser.south) -- (web.north);
+    \node[note, align=left, anchor=west] at (2.05,3.95)
+      {HTTP: 127.0.0.1:8000 (UI), 127.0.0.1:8001 (system view)};
+    \draw[port, densely dotted] (15.35,-1.6) -- node[below, note, align=center, pos=0.6]
+      {127.0.0.1:1883\\[-1pt](debugging)} (mq.east);
+
+    % ---------------- Notes ----------------
+    \node[note] at (8,-5.35)
+      {\texttt{restart: unless-stopped}: a worker that receives the monitor's\\[-1pt]
+       restart signal exits and is restarted by Docker};
+  \end{tikzpicture}
+
+  \caption[Deployment of the proof of concept]{%
+    Deployment of the proof of concept with Docker Compose. Every component runs in
+    its own container; all Python containers are built from one image
+    (\texttt{python:3.12-slim}, paho-mqtt, GTPyhop) and differ only in the started
+    script. The components communicate exclusively through the MQTT broker.}
+  \label{fig:deployment}
+\end{figure}

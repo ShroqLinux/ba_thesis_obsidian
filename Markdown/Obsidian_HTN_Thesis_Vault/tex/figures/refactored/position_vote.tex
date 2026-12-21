@@ -1,0 +1,35 @@
+% Position vote: worker node 3 is outvoted
+% include with \input{figures/position_vote}
+% Styles: figures/figure_styles.tex
+\begin{figure}[htbp]
+  \centering
+  % 1 unit = 1 m; origin placed at (1200, 850)
+  % Size: change x, y and \eps together (\eps = 13 units)
+  \begin{tikzpicture}[fig, font=\fignotefont, x=0.095cm, y=0.095cm]
+    \def\eps{1.235cm}
+    % Axes
+    \draw[->] (-12,-12) -- (40,-12) node[right] {\(x\) in m};
+    \draw[->] (-12,-12) -- (-12,34) node[above] {\(y\) in m};
+    \foreach \x/\l in {0/1200, 10/1210, 20/1220, 30/1230}
+      \draw (\x,-12) -- ++(0,-0.8) node[below] {\l};
+    \foreach \y/\l in {-10/840, 0/850, 10/860, 20/870, 30/880}
+      \draw (-12,\y) -- ++(-0.8,0) node[left] {\l};
+
+    % tolerance range around the reference
+    \draw[dashed, draw=figgoodline, fill=figgood] (4,3) circle[radius=\eps];
+    \draw[->] (4,3) -- ++(100:\eps) node[above, inner sep=2pt] {\(\epsilon = 13\)~m};
+
+    % distance of the outvoted worker node
+    \draw[figbadline, dashed] (4,3) --
+      node[badtext, below right, inner sep=2pt, pos=0.65] {\(d(x_3, x_{med}) = 36.8\)~m} (31,28);
+
+    % positions reported by the worker nodes
+    \fill (0,0) circle[radius=1.5pt] node[left, inner sep=2pt] {\(x_1\)};
+    \fill[figaccent] (4,3) circle[radius=2pt];
+    \node[text=figaccent, inner sep=0pt] at (4.3,-3.2) {\(x_2 = x_{med}\)};
+    \fill[figbadline] (31,28) circle[radius=1.5pt]
+      node[above, inner sep=3pt, badtext] {\(x_3\) (outvoted)};
+  \end{tikzpicture}
+  \caption{Example of a position vote. Worker node 3 lies outside the threshold \(\epsilon\) around the reference and is outvoted.}
+  \label{fig:position-vote}
+\end{figure}

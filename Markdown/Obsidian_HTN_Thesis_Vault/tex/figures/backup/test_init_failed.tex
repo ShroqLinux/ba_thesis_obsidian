@@ -1,0 +1,66 @@
+% Test case 5: unsuccessful node initialization (UML sequence diagram)
+% include with \input{figures/test_init_failed}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=1cm, y=0.62cm,
+      >=latex,
+      font=\footnotesize,
+      head/.style  ={draw, thick, rounded corners=4pt, minimum width=1.85cm,
+                     minimum height=0.75cm, align=center, inner sep=2pt,
+                     font=\small\bfseries},
+      ctrl/.style  ={head, fill=blue!6},
+      data/.style  ={head, fill=orange!8},
+      life/.style  ={dashed, black!45},
+      msg/.style   ={->, thick},
+      mlbl/.style  ={font=\scriptsize, fill=white, inner sep=1pt},
+      act/.style   ={draw, fill=black!8, align=center, font=\scriptsize,
+                     rounded corners=2pt, inner sep=1.5pt, minimum width=1.6cm},
+      bad/.style   ={act, fill=red!12, draw=red!60!black},
+      rcv/.style   ={circle, fill=black, inner sep=0pt, minimum size=2.5pt},
+    ]
+    % Lifeline positions
+    \def\xm{0} \def\xd{2.3} \def\xa{4.6} \def\xb{6.8} \def\xc{9.0} \def\xv{11.3}
+    \def\ybot{-8.0}
+
+    % Heads
+    \node[ctrl] (mo) at (\xm,0) {monitor};
+    \node[ctrl] (di) at (\xd,0) {dispatcher};
+    \node[data] (w1) at (\xa,0) {worker-1};
+    \node[data] (w2) at (\xb,0) {worker-2};
+    \node[data] (w3) at (\xc,0) {worker-3};
+    \node[ctrl] (vo) at (\xv,0) {voter};
+    \foreach \x/\n in {\xm/mo,\xd/di,\xa/w1,\xc/w3,\xv/vo}
+      \draw[life] (\n.south) -- (\x,\ybot);
+    % worker-2 never completes its start-up
+    \draw[life] (w2.south) -- (\xb,-0.6);
+    \node[bad] at (\xb,-1.2) {start-up failed:\\no heartbeat};
+    \draw[life, black!20] (\xb,-1.8) -- (\xb,\ybot);
+
+    % ---------------- Heartbeats of worker-1 and worker-3 ----------------
+    \draw[msg] (\xa,-2.3) -- node[mlbl, above, pos=0.5] {heartbeat} (\xm,-2.3);
+    \draw[msg] (\xc,-2.65) -- (\xm,-2.65);
+    \node[act, minimum width=2.0cm] at (\xm,-3.45) {timers started:\\worker-1, worker-3};
+    \node[font=\scriptsize\itshape, text=red!65!black, anchor=north] at (\xm,-4.1)
+      {no timer for worker-2};
+
+    % ---------------- First voting cycle ----------------
+    \draw[msg] (\xd,-4.4) -- node[mlbl, above, pos=0.35] {initial state, goal} (\xc,-4.4);
+    \node[rcv] at (\xa,-4.4) {};
+    \node[act] at (\xa,-5.1) {compute plan};
+    \node[act] at (\xc,-5.1) {compute plan};
+    \draw[msg] (\xa,-5.85) -- node[mlbl, above, pos=0.15] {hashes} (\xv,-5.85);
+    \draw[msg] (\xc,-6.15) -- (\xv,-6.15);
+    \node[bad] at (\xv,-6.95) {waiting at \(sync2\)\\for worker-2};
+
+    % ---------------- Result ----------------
+    \node[draw, rounded corners=3pt, fill=red!8, draw=red!60!black, font=\scriptsize,
+          align=center, inner sep=3pt] at (4.6,-7.4)
+      {first voting cycle blocked, no failure detected};
+  \end{tikzpicture}
+
+  \caption{Test case 5: unsuccessful initialization of worker-2. Messages are
+    relayed by the MQTT broker, which is omitted here for clarity.}
+  \label{fig:test-init-failed}
+\end{figure}

@@ -1,0 +1,53 @@
+% Polling-based monitor (UML sequence diagram)
+% include with \input{figures/monitor_polling}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig, x=1cm, y=0.9cm]
+    % Lifeline positions
+    \def\xm{0} \def\xa{3.0} \def\xb{5.2} \def\xc{7.4}
+    \def\ybot{-7.2}
+
+    % Heads
+    \node[head, ctrl] (mo) at (\xm,0.4) {Monitor};
+    \node[head, data] (w1) at (\xa,0.4) {Worker\\node 1};
+    \node[head, data] (w2) at (\xb,0.4) {Worker\\node 2};
+    \node[head, data] (w3) at (\xc,0.4) {Worker\\node 3};
+    \foreach \x/\n in {\xm/mo,\xa/w1,\xb/w2}
+      \draw[life] (\n.south) -- (\x,\ybot);
+    % node 3 fails between the two rounds
+    \draw[life]    (w3.south) -- (\xc,-2.75);
+    \draw[lifeoff] (\xc,-2.75) -- (\xc,\ybot);
+    \figcross{(\xc,-2.75)}
+    \node[note, badtext, font=\fignotefont\itshape, anchor=west] at (\xc+0.3,-2.75) {failure};
+
+    % ---------------- Round 1: all nodes respond ----------------
+    \draw[msg] (\xm,-1.0) -- node[mlbl, above, pos=0.18] {poll} (\xc,-1.0);
+    \node[rcv] at (\xa,-1.0) {};
+    \node[rcv] at (\xb,-1.0) {};
+    \draw[reply] (\xa,-1.55) -- node[mlbl, above, pos=0.5] {response} (\xm,-1.55);
+    \draw[reply] (\xb,-1.85) -- (\xm,-1.85);
+    \draw[reply] (\xc,-2.15) -- (\xm,-2.15);
+
+    % RTT of node 1
+    \figdur{-0.35}{-1.0}{-1.55}{RTT}
+
+    % ---------------- Round 2: node 3 does not respond ----------------
+    \draw[msg] (\xm,-3.5) -- node[mlbl, above, pos=0.18] {poll} (\xc,-3.5);
+    \node[rcv] at (\xa,-3.5) {};
+    \node[rcv] at (\xb,-3.5) {};
+    \draw[reply] (\xa,-4.05) -- (\xm,-4.05);
+    \draw[reply] (\xb,-4.35) -- (\xm,-4.35);
+
+    % timeout for node 3
+    \figdur{-0.35}{-3.5}{-5.3}{timeout}
+
+    % poll period
+    \figdur{-1.8}{-1.0}{-3.5}{poll\\period $T$}
+
+    \node[exec, minimum width=2.1cm] at (\xm,-6.0) {timer expired:\\node 3 unresponsive};
+  \end{tikzpicture}
+
+  \caption{Monitor based on polling of the worker nodes.}
+  \label{fig:monitor-polling}
+\end{figure}

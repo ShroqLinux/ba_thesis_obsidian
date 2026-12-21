@@ -1,0 +1,26 @@
+% Watchdog timer of the monitor for one worker node (UML state machine)
+% include with \input{figures/monitor_timer}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    \node[umlstart]      (ini) at (0,0)   {};
+    \node[umlstate]      (run) at (3.2,0) {Timer running};
+    \node[umlstate, bad] (flt) at (9.4,0) {Node failed};
+
+    \draw[trans] (ini) -- node[tlbl, above] {start} (run);
+
+    % heartbeat resets the timer
+    \draw[trans] ([xshift=-0.55cm]run.north) .. controls +(-0.3,1.4) and +(0.3,1.4)
+      .. ([xshift=0.55cm]run.north)
+      node[tlbl, pos=0.5, above] {heartbeat received\\{\itshape / reset timer}};
+
+    % timer expires
+    \draw[trans] (run) -- node[tlbl, above] {timer expired}
+      node[tlbl, below, muted] {\itshape / declare node failed,\\\itshape broadcast halt}
+      (flt);
+  \end{tikzpicture}
+
+  \caption{Watchdog timer of the monitor for one worker node.}
+  \label{fig:monitor-timer}
+\end{figure}

@@ -1,0 +1,64 @@
+% Input reception and distribution by the dispatcher (UML sequence diagram)
+% include with \input{figures/input_sequence}
+% Needs only TikZ (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      x=1cm, y=0.7cm,
+      >=latex,
+      font=\footnotesize,
+      head/.style  ={draw, thick, rounded corners=2pt, minimum width=1.75cm,
+                     minimum height=0.85cm, align=center, inner sep=2pt},
+      src/.style   ={head, fill=black!5},
+      ctrl/.style  ={head, fill=blue!6},
+      data/.style  ={head, fill=orange!8},
+      life/.style  ={dashed, black!45},
+      msg/.style   ={->, thick},
+      reply/.style ={->, thick, dashed},
+      mlbl/.style  ={font=\scriptsize, fill=white, inner sep=1pt},
+      act/.style   ={draw, fill=black!8, align=center, font=\scriptsize,
+                     rounded corners=2pt, inner sep=1.5pt, minimum width=1.5cm},
+      rcv/.style   ={circle, fill=black, inner sep=0pt, minimum size=2.5pt},
+    ]
+    % Lifeline positions
+    \def\xa{0} \def\xb{2.2} \def\xd{4.9} \def\xp{7.6} \def\xq{9.8} \def\xr{12.0}
+    \def\ybot{-8.6}
+
+    % Heads
+    \node[src]  (s1) at (\xa,0) {Source 1};
+    \node[src]  (s2) at (\xb,0) {Source 2};
+    \node[ctrl] (di) at (\xd,0) {Dispatcher};
+    \node[data] (w1) at (\xp,0) {Worker\\node 1};
+    \node[data] (w2) at (\xq,0) {Worker\\node 2};
+    \node[data] (w3) at (\xr,0) {Worker\\node 3};
+    \foreach \x/\n in {\xa/s1,\xb/s2,\xd/di,\xp/w1,\xq/w2,\xr/w3}
+      \draw[life] (\n.south) -- (\x,\ybot);
+
+    % ---------------- Input data from the sources ----------------
+    \draw[msg] (\xa,-1.2) -- node[mlbl, above, pos=0.78] {input data} (\xd,-1.2);
+    \draw[msg] (\xb,-1.9) -- node[mlbl, above, pos=0.5]  {input data} (\xd,-1.9);
+
+    % ---------------- Read-only check ----------------
+    \node[act, minimum width=2.0cm] at (\xd,-3.0) {all required\\sources received?};
+
+    % ---------------- Acknowledgement / liveness ----------------
+    \draw[reply] (\xd,-4.1) -- node[mlbl, above, pos=0.26] {acknowledgement} (\xa,-4.1);
+    \node[rcv] at (\xb,-4.1) {};
+
+    % ---------------- Concurrent distribution ----------------
+    \draw[msg] (\xd,-5.3) -- node[mlbl, above, pos=0.2] {initial state, goal} (\xr,-5.3);
+    \node[rcv] at (\xp,-5.3) {};
+    \node[rcv] at (\xq,-5.3) {};
+
+    % sync1: common start of planning
+    \draw[blue!50!black, dashed, thick] (6.75,-6.0) -- (12.85,-6.0);
+    \node[font=\scriptsize\itshape, text=blue!50!black, anchor=west] at (12.9,-6.0) {sync1};
+
+    % ---------------- Planning starts on all nodes ----------------
+    \foreach \x in {\xp,\xq,\xr}
+      \node[act, minimum height=0.9cm] at (\x,-7.2) {compute\\task plan};
+  \end{tikzpicture}
+
+  \caption{Input reception and distribution by the dispatcher.}
+  \label{fig:input-sequence}
+\end{figure}

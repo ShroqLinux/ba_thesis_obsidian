@@ -1,0 +1,112 @@
+% =====================================================================
+% figures_preview.tex -- preview of the refactored figures
+%
+% Compile with LuaLaTeX (same engine as main.tex):
+%     latexmk -lualatex figures_preview.tex
+%
+% Shows every figure from figures/refactored/, which use only the shared
+% styles of figures/figure_styles.tex. main.tex and the chapters are not
+% touched. Set \comparetrue to place the original version (figures/) above
+% each refactored one.
+% =====================================================================
+\documentclass[12pt,a4paper]{report}
+
+% ---------- same packages and formatting as main.tex ----------
+\usepackage[margin=2.5cm,headheight=35pt,headsep=18pt]{geometry}
+\usepackage{fontspec}
+\usepackage{graphicx}
+\usepackage{setspace}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\newcommand{\htntask}[1]{\textit{#1}}
+\newcommand{\htnfact}[1]{\texttt{#1}}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage[edges]{forest}
+\usetikzlibrary{positioning, shapes.geometric}
+
+% shared figure styles (replaces the \forestset block and \htnpre of main.tex)
+\input{figures/figure_styles}
+
+\usepackage[hidelinks]{hyperref}
+\onehalfspacing
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+
+% ---------- preview helpers ----------
+\newif\ifcompare
+\comparefalse            % \comparetrue: show original above refactored version
+\ifdefined\previewcompare \comparetrue \fi  % or: lualatex "\def\previewcompare{}\input{figures_preview}"
+
+% \showfig{file name}{chapter in which it is used}
+\newcommand{\showfig}[2]{%
+  \clearpage
+  \section*{\texttt{\detokenize{#1}} \hfill{\normalsize\mdseries #2}}
+  \ifcompare
+    \subsection*{Original}
+    \input{figures/#1}
+    \subsection*{Refactored}
+  \fi
+  \input{figures/refactored/#1}}
+
+% tables are not TikZ figures and are shown unchanged
+\newcommand{\showtable}[2]{%
+  \clearpage
+  \section*{\texttt{\detokenize{#1}} \hfill{\normalsize\mdseries #2, table (unchanged)}}
+  \input{figures/#1}}
+
+\begin{document}
+
+\listoffigures
+\clearpage
+
+% ---------------- Introduction ----------------
+\showfig{use_case}{Introduction}
+
+% ---------------- Background and Related Work ----------------
+\showfig{generic_htn}{Background}
+\showfig{shop_example}{Background}
+\showfig{htn_sead}{Background}
+\showtable{htn_operators}{Background}
+\showtable{htn_trace}{Background}
+\showfig{htn_trace_tree}{Background}
+\showfig{tmr_failure}{Background}
+
+% ---------------- Concept ----------------
+\showfig{ipo_model}{Concept}
+\showfig{system_states}{Concept}
+\showfig{voting_cycle_general}{Concept}
+\showfig{worker_data}{Concept}
+\showfig{voting_cycle}{Concept}
+\showfig{rule_check}{Concept}
+\showfig{dispatcher_vote_coordination}{Concept}
+\showfig{failure_sequence}{Concept}
+\showfig{function_allocation}{Concept}
+\showfig{interfaces}{Concept}
+\showfig{architecture}{Concept}
+\showtable{local_parameters}{Concept}
+\showfig{position_vote}{Concept}
+\showfig{progressive_risk}{Concept}
+\showfig{atomic_voter}{Concept}
+\showfig{input_sequence}{Concept}
+\showfig{output_sequence}{Concept}
+\showfig{monitor_polling}{Concept}
+\showfig{monitor_push}{Concept}
+\showfig{monitor_timer}{Concept}
+
+% ---------------- Proof of concept ----------------
+\showfig{deployment}{Proof of concept}
+\showfig{heartbeat_failure}{Proof of concept}
+\showfig{test_corrupted_transmission}{Proof of concept}
+\showfig{test_contradictory_state}{Proof of concept}
+\showfig{test_restart_failed}{Proof of concept}
+\showfig{test_init_failed}{Proof of concept}
+
+% ---------------- Not included in any chapter ----------------
+\showfig{vmodel}{not used}
+\showfig{voter_single_hash}{not used}
+\showfig{voter_task_hash}{not used}
+
+\end{document}

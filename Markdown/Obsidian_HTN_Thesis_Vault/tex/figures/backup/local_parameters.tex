@@ -1,0 +1,16 @@
+% Examples of distance measures and thresholds for local parameters
+% Requires: booktabs, amsmath
+\begin{table}[htbp]
+  \centering
+  \caption{Examples of distance measures and thresholds for local parameters}
+  \label{tab:local-parameters}
+  \begin{tabular}{llll}
+    \toprule
+    Parameter & Unit & Distance measure \(d(x_i, x_{med})\) & Threshold \(\epsilon\) \\
+    \midrule
+    Position & m          & \(\lVert x_i - x_{med} \rVert\)                         & 13  \\
+    Heading  & \(^\circ\) & \(\min(|x_i - x_{med}|,\; 360 - |x_i - x_{med}|)\)      & 2.1 \\
+    Airspeed & kn         & \(|x_i - x_{med}|\)                                     & 4.2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

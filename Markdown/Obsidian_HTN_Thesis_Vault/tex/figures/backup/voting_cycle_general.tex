@@ -1,0 +1,39 @@
+% General TMR voting cycle (UML activity diagram)
+% include with \input{figures/voting_cycle_general}
+% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=latex,
+      font=\small,
+      action/.style ={draw, thick, rounded corners=6pt, fill=blue!6, align=center,
+                      minimum width=2.4cm, minimum height=0.9cm},
+      init/.style   ={circle, fill=black, inner sep=0pt, minimum size=9pt},
+      final/.style  ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
+                      path picture={\fill (path picture bounding box.center) circle (3.5pt);}},
+      bar/.style    ={fill=black, minimum width=4pt, minimum height=3.4cm, inner sep=0pt},
+      flow/.style   ={->, thick},
+    ]
+    % Nodes
+    \node[init]   (ini)  at (0,0)    {};
+    \node[bar]    (fork) at (1.6,0)  {};
+    \node[action] (w1)   at (4.0, 1.2) {Worker node 1};
+    \node[action] (w2)   at (4.0, 0)   {Worker node 2};
+    \node[action] (w3)   at (4.0,-1.2) {Worker node 3};
+    \node[bar]    (join) at (6.4,0)  {};
+    \node[action] (vot)  at (8.8,0)  {Voter resolution};
+    \node[final]  (fin)  at (12.2,0) {};
+
+    % Flow
+    \draw[flow] (ini) -- node[above, font=\small] {input} (fork);
+    \foreach \w in {w1,w2,w3} {
+      \draw[flow] (fork.east |- \w) -- (\w);
+      \draw[flow] (\w) -- (join.west |- \w);
+    }
+    \draw[flow] (join) -- (vot);
+    \draw[flow] (vot) -- node[above, font=\small] {output} (fin);
+  \end{tikzpicture}
+
+  \caption{General voting cycle of a TMR cluster.}
+  \label{fig:voting-cycle-general}
+\end{figure}

@@ -1,0 +1,24 @@
+% TMR system state machine (UML state diagram)
+% include with \input{figures/system_states}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    % States
+    \node[umlstate]                       (act) {Active};
+    \node[umlstart, above=1.3cm of act]   (ini) {};
+    \node[umlend,   left=2.6cm of act]    (fin) {};
+    \node[umlstate, right=3.4cm of act]   (stb) {Standby};
+    \node[umlstate, bad, below=1.8cm of act] (flt) {Failure};
+
+    % Transitions
+    \draw[trans] (ini) -- node[tlbl, right] {system start-up} (act);
+    \draw[trans] (act) -- node[tlbl, above] {mission end} (fin);
+    \draw[trans] (act) -- node[tlbl, right] {node failure\\detected} (flt);
+    \draw[trans] (flt) -| node[tlbl, below, pos=0.25] {recovery started} (stb);
+    \draw[trans] (stb) -- node[tlbl, above] {normal operation\\resumes} (act);
+  \end{tikzpicture}
+
+  \caption{System states of the TMR cluster.}
+  \label{fig:system-states}
+\end{figure}

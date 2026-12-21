@@ -1,0 +1,42 @@
+% Risk of a progressive voter in the SEAD scenario
+% include with \input{figures/progressive_risk}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig]
+    % ---------------- Row labels ----------------
+    \node[rowlbl] at (-1.7, 0)    {Plan};
+    \node[rowlbl] at (-1.7,-1.15) {Verification};
+    \node[rowlbl] at (-1.7,-2.15) {Execution};
+
+    % ---------------- Tasks in plan order ----------------
+    \node[task] (t1) at (0,0)   {act-as-decoy};
+    \node[task] (t2) at (3.5,0) {listen-passively};
+    \node[task] (t3) at (7.0,0) {suppress-radar};
+    \draw[flow] (t1) -- (t2);
+    \draw[flow] (t2) -- (t3);
+
+    % ---------------- Verification ----------------
+    \node[status, good] (v1) at (0,  -1.15) {verified};
+    \node[status, bad]  (v2) at (3.5,-1.15) {verification failed};
+    \node[skip]         (v3) at (7.0,-1.15) {not verified};
+
+    % ---------------- Execution ----------------
+    \node[status, good] (e1) at (0,  -2.15) {executed};
+    \node[skip]         (e2) at (3.5,-2.15) {not executed};
+    \node[skip]         (e3) at (7.0,-2.15) {not executed};
+
+    % ---------------- Resulting state ----------------
+    \node[result, bad, thick, minimum width=9.9cm, inner sep=5pt] (st) at (3.5,-3.75)
+      {\textbf{Resulting state:} drone exposed, enemy radar still active.\\
+       The effect of \textit{act-as-decoy} cannot be undone.};
+    \draw[fault] (e1) -- (e1 |- st.north);
+
+    % progression of verification over time
+    \draw[->, figidle] (-1.45,0.65) -- (8.45,0.65)
+      node[pos=0.5, above, note, muted] {verification and execution progress task by task};
+  \end{tikzpicture}
+
+  \caption{Risk of a progressive voter in the SEAD scenario.}
+  \label{fig:progressive-risk}
+\end{figure}

@@ -1,0 +1,74 @@
+% Test case 1: simulated heartbeat failure and recovery of worker-2 (UML sequence diagram)
+% (container names and colours match the deployment figure)
+% include with \input{figures/heartbeat_failure}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig, x=1cm, y=0.8cm]
+    % Lifeline positions
+    \def\xm{0} \def\xq{2.4} \def\xa{4.8} \def\xb{7.0} \def\xc{9.2} \def\xd{11.6}
+    \def\ybot{-12.4}
+
+    % Heads (container names as in the deployment)
+    \node[head, ctrl]    (mo) at (\xm,0.45) {monitor};
+    \node[head, neutral] (mq) at (\xq,0.45) {mosquitto};
+    \node[head, data]    (w1) at (\xa,0.45) {worker-1};
+    \node[head, data]    (w2) at (\xb,0.45) {worker-2};
+    \node[head, data]    (w3) at (\xc,0.45) {worker-3};
+    \node[head, ext]     (dk) at (\xd,0.45) {Docker};
+    \foreach \x/\n in {\xm/mo,\xq/mq,\xa/w1,\xb/w2,\xc/w3,\xd/dk}
+      \draw[life] (\n.south) -- (\x,\ybot);
+
+    % message from a worker to the monitor, relayed by the broker
+    \newcommand{\viabroker}[2]{%
+      \draw[msg] (#1,#2) -- (\xm,#2);
+      \node[relay] at (\xq,#2) {};}
+
+    % ---------------- Normal heartbeats (T = 1 s) ----------------
+    \viabroker{\xa}{-1.0}
+    \node[mlbl, above] at (3.6,-1.0) {heartbeat};
+    \viabroker{\xb}{-1.3}
+    \viabroker{\xc}{-1.6}
+    \viabroker{\xa}{-2.6}
+    \viabroker{\xb}{-2.9}
+    \viabroker{\xc}{-3.2}
+    \figdur{-1.7}{-1.0}{-2.6}{$T = 1$\,s}
+
+    % ---------------- Simulated failure in worker-2 ----------------
+    \node[exec, bad] at (\xb,-4.15) {failure simulated:\\no heartbeats,\\no hashes};
+
+    % heartbeats of worker-1 and worker-3 continue
+    \viabroker{\xa}{-5.5}
+    \viabroker{\xc}{-5.8}
+    \node[muted] at (1.2,-6.4) {\dots};
+
+    % timeout for worker-2, from its last heartbeat
+    \figdur{-0.35}{-2.9}{-7.1}{$T_{\text{timeout}}$\\$= 5$\,s}
+
+    \node[exec, minimum width=2.0cm] at (\xm,-7.8) {timer expired:\\worker-2 failed};
+
+    % ---------------- Failure broadcast ----------------
+    \draw[msg] (\xm,-8.8) -- node[mlbl, above, pos=0.78] {node failure (broadcast)} (\xc,-8.8);
+    \node[relay] at (\xq,-8.8) {};
+    \node[rcv] at (\xa,-8.8) {};
+    \node[rcv] at (\xb,-8.8) {};
+
+    % ---------------- Restart ----------------
+    \draw[msg] (\xm,-9.65) -- node[mlbl, above, pos=0.75] {restart} (\xb,-9.65);
+    \node[relay] at (\xq,-9.65) {};
+    \node[exec] at (\xb,-10.3) {exit};
+    \draw[reply] (\xd,-11.0) -- node[mlbl, above, pos=0.5] {start container} (\xb,-11.0);
+
+    % ---------------- Recovery ----------------
+    \draw[msg] (\xb,-11.85) -- (\xm,-11.85);
+    \node[mlbl, above] at (3.6,-11.85) {recovered};
+    \node[relay] at (\xq,-11.85) {};
+    \node[rcv] at (\xa,-11.85) {};
+  \end{tikzpicture}
+
+  \caption[Simulated failure and recovery of worker-2]{%
+    Simulated heartbeat failure and recovery of worker-2. White
+    squares mark messages relayed by the MQTT broker; the container restart is
+    performed by Docker.}
+  \label{fig:poc-failure}
+\end{figure}

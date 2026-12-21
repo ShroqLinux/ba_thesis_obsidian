@@ -1,0 +1,56 @@
+% Test case 4: unsuccessful node restart (UML sequence diagram)
+% include with \input{figures/test_restart_failed}
+% Styles: figures/figure_styles.tex
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[fig, x=1cm, y=0.8cm]
+    % Lifeline positions
+    \def\xm{0} \def\xq{2.4} \def\xa{4.8} \def\xb{9.2} \def\xc{7.0} \def\xd{11.6}
+    \def\ybot{-8.4}
+
+    % Heads
+    \node[head, ctrl]    (mo) at (\xm,0.45) {monitor};
+    \node[head, neutral] (mq) at (\xq,0.45) {mosquitto};
+    \node[head, data]    (w1) at (\xa,0.45) {worker-1};
+    \node[head, data]    (w2) at (\xb,0.45) {worker-2};
+    \node[head, data]    (w3) at (\xc,0.45) {worker-3};
+    \node[head, ext]     (dk) at (\xd,0.45) {Docker};
+    \foreach \x/\n in {\xm/mo,\xq/mq,\xa/w1,\xb/w2,\xc/w3,\xd/dk}
+      \draw[life] (\n.south) -- (\x,\ybot);
+
+    % ---------------- Detection and restart (as in test case 1) ----------------
+    \node[exec, minimum width=2.0cm] at (\xm,-1.15) {timer expired:\\worker-2 failed};
+    \draw[msg] (\xm,-2.1) -- node[mlbl, above, pos=0.8] {node failure (broadcast)} (\xb,-2.1);
+    \node[relay] at (\xq,-2.1) {};
+    \node[rcv] at (\xa,-2.1) {};
+    \node[rcv] at (\xc,-2.1) {};
+    \draw[msg] (\xm,-2.85) -- node[mlbl, above, pos=0.75] {restart} (\xb,-2.85);
+    \node[relay] at (\xq,-2.85) {};
+    \node[exec] at (\xb,-3.5) {exit};
+
+    % ---------------- Repeated restart by Docker (UML loop fragment) ----------------
+    \draw[thick, black!60] (7.95,-4.05) rectangle (12.75,-6.75);
+    \draw[thick, black!60, fill=white] (7.95,-4.05) -- (9.1,-4.05) -- (9.1,-4.45)
+      -- (8.95,-4.6) -- (7.95,-4.6) -- cycle;
+    \node[font=\fignotefont\bfseries, anchor=west] at (8.0,-4.32) {loop};
+    \node[note, muted, font=\fignotefont\itshape, anchor=north east] at (12.7,-4.1)
+      {[restart policy]};
+    \draw[reply] (\xd,-5.0) -- node[mlbl, above, pos=0.5] {start container} (\xb,-5.0);
+    \node[exec, bad] at (\xb,-5.85) {start-up aborted,\\exit};
+
+    % ---------------- Remaining components wait in Standby ----------------
+    \foreach \x in {\xm,\xa,\xc}
+      \node[exec, ctrl, minimum width=0.5cm, minimum height=1.7cm] at (\x,-5.4)
+        {\rotatebox{90}{Standby}};
+    \node[note, muted, font=\fignotefont\itshape, anchor=west] at (0.35,-5.4)
+      {waiting for \textit{recovered}};
+
+    % ---------------- Result ----------------
+    \node[result, bad] at (4.6,-7.5)
+      {no \textit{recovered} message: cluster remains in Standby, no voting cycles};
+  \end{tikzpicture}
+
+  \caption{Test case 4: unsuccessful restart of worker-2. White squares mark
+    messages relayed by the MQTT broker.}
+  \label{fig:test-restart-failed}
+\end{figure}
