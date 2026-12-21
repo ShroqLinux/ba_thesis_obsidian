@@ -1,4 +1,4 @@
-% Atomic voter with per-task hash verification in the SEAD scenario
+% Atomic voter with per-task verification in the SEAD scenario
 % include with \input{figures/atomic_voter}
 % Styles: figures/figure_styles.tex
 \begin{figure}[H]
@@ -6,7 +6,7 @@
   \begin{tikzpicture}[fig]
     % ---------------- Row labels ----------------
     \node[rowlbl] at (-1.7, 0)    {Plan};
-    \node[rowlbl] at (-1.7,-1.15) {Verification\\[-2pt]{\mdseries(per-task hash)}};
+    \node[rowlbl] at (-1.7,-1.15) {Verification\\[-2pt]{\mdseries(per-task)}};
     \node[rowlbl] at (-1.7,-3.0)  {Execution};
 
     % ---------------- Tasks in plan order ----------------
@@ -42,6 +42,6 @@
       {all tasks are verified before any task is executed};
   \end{tikzpicture}
 
-  \caption{Atomic voter with per-task hash verification in the SEAD scenario.}
+  \caption{Atomic voter with per-task verification in the SEAD scenario.}
   \label{fig:atomic-voter}
 \end{figure}

@@ -172,6 +172,6 @@ Need transition from local / global worker logic to rule check
 
 change all sections (7 places) where hashes were mentioned. Test cases need to be rewritten
 
-change dispatcher to use first plan received, NOT arbitrary selection
+change dispatcher to use first plan received, NOT arbitrary selection DONE
 
 estimated WCET can be determined because of DFS
