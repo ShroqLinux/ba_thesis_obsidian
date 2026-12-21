@@ -1,125 +1,114 @@
 % Component interfaces (UML component diagram, ball-and-socket notation)
 % include with \input{figures/interfaces}
-% Needs only TikZ (already loaded via forest in main.tex)
+% Styles: figures/figure_styles.tex
 \begin{figure}[H]
   \centering
-  % provided interface (ball) and required interface (socket)
-  \newcommand{\ball}[1]{\draw[thick, fill=white] #1 circle (0.11);}
-  \newcommand{\sock}[3]{\draw[thick] #1 ++(#2:0.19) arc (#2:#3:0.19);}
-  % small UML component icon
-  \newcommand{\compicon}[1]{%
-    \draw[fill=white] #1 ++(-0.12,-0.17) rectangle ++(0.3,0.34);
-    \draw[fill=white] #1 ++(-0.2,0.04) rectangle ++(0.16,0.07);
-    \draw[fill=white] #1 ++(-0.2,-0.11) rectangle ++(0.16,0.07);}
-  \begin{tikzpicture}[
-      font=\scriptsize,
-      hdr/.style ={draw, thick, minimum width=4.2cm, minimum height=0.6cm,
-                   font=\footnotesize\bfseries, anchor=north,
-                   text width=3.7cm, inner xsep=0.1cm, align=left},
-      body/.style={draw, thick, text width=3.9cm, minimum width=4.2cm,
+  \begin{tikzpicture}[fig,
+      hdr/.style ={draw, thick, minimum width=4.6cm, minimum height=0.6cm,
+                   font=\figfont\bfseries, anchor=north,
+                   text width=4.1cm, inner xsep=0.1cm, align=left},
+      body/.style={draw, thick, text width=4.3cm, minimum width=4.6cm,
                    inner sep=4pt, anchor=north, align=left,
-                   font=\scriptsize\ttfamily},
-      ctrl/.style={fill=blue!6},
-      data/.style={fill=orange!8},
+                   font=\fignotefont\ttfamily},
       wire/.style={thick},
-      ilbl/.style={font=\scriptsize},
+      ilbl/.style={font=\fignotefont},
     ]
     % ---------------- Components ----------------
-    % Dispatcher (top left)
+    % Dispatcher (top left, x = -2.3 .. 2.3): spans y = 0 .. -3.9
     \node[hdr, ctrl]  (dh) at (0,0)  {Dispatcher};
-    \node[body, ctrl, minimum height=2.75cm] (db) at (dh.south) {%
+    \node[body, ctrl, minimum height=3.3cm] (db) at (dh.south) {%
       receive\_input()\\ distribute\_input()\\ decide\_result()\\
       forward\_plan()\\ discard\_result()\\ halt\_cycle()\\ restart\_cycle()};
-    \compicon{([xshift=-0.35cm]dh.east)}
+    \figcompicon{([xshift=-0.35cm]dh.east)}
 
-    % Voter (top right)
+    % Voter (top right): spans y = 0 .. -3.9
     \node[hdr, ctrl]  (vh) at (8.4,0) {Voter};
-    \node[body, ctrl, minimum height=2.75cm] (vb) at (vh.south) {%
+    \node[body, ctrl, minimum height=3.3cm] (vb) at (vh.south) {%
       receive\_plans()\\ vote\_majority()\\ send\_result()\\ clear\_state()};
-    \compicon{([xshift=-0.35cm]vh.east)}
+    \figcompicon{([xshift=-0.35cm]vh.east)}
 
-    % Worker nodes (bottom left), shown as stack
+    % Worker nodes (bottom left), shown as stack: spans y = -6.0 .. -9.5
     \foreach \d in {0.14,0.07}
-      \draw[thick, fill=orange!8] (-2.1+\d,-5.8+\d) rectangle (2.1+\d,-8.8+\d);
-    \node[hdr, data]  (wh) at (0,-5.8) {Worker nodes (\(\times 3\))};
-    \node[body, data, minimum height=2.4cm] (wb) at (wh.south) {%
+      \draw[thick, data] (-2.3+\d,-6.0+\d) rectangle (2.3+\d,-9.5+\d);
+    \node[hdr, data]  (wh) at (0,-6.0) {Worker nodes (\(\times 3\))};
+    \node[body, data, minimum height=2.9cm] (wb) at (wh.south) {%
       receive\_input()\\ compute\_plan()\\ send\_plan()\\
       send\_heartbeat()\\ clear\_state()\\ send\_ready()};
-    \compicon{([xshift=-0.35cm]wh.east)}
+    \figcompicon{([xshift=-0.35cm]wh.east)}
 
-    % Monitor (bottom right)
-    \node[hdr, ctrl]  (mh) at (8.4,-5.8) {Monitor};
-    \node[body, ctrl, minimum height=2.4cm] (mb) at (mh.south) {%
+    % Monitor (bottom right): spans y = -6.0 .. -9.5
+    \node[hdr, ctrl]  (mh) at (8.4,-6.0) {Monitor};
+    \node[body, ctrl, minimum height=2.9cm] (mb) at (mh.south) {%
       receive\_heartbeat()\\ watchdog\_timer()\\ declare\_failure()\\
       broadcast\_halt()\\ receive\_ready()};
-    \compicon{([xshift=-0.35cm]mh.east)}
+    \figcompicon{([xshift=-0.35cm]mh.east)}
 
     % ---------------- Assembly connectors ----------------
     % Input data (external) -> Dispatcher
-    \draw[wire] (-2.1,-1.5) -- (-3.15,-1.5);
-    \sock{(-3.34,-1.5)}{-90}{90}
-    \node[ilbl, anchor=south] at (-3.2,-1.25) {input data};
+    \draw[wire] (-2.3,-1.8) -- (-3.06,-1.8);
+    \figsocket{(-3.25,-1.8)}{-90}{90}
+    \node[ilbl, anchor=south east] at (-2.45,-1.55) {input data};
 
     % Dispatcher -> downstream systems: final task plan
     \draw[wire] (1.3,0) -- (1.3,0.6);
-    \ball{(1.3,0.71)}
+    \figball{(1.3,0.71)}
     \node[ilbl, anchor=west] at (1.5,0.75) {final task plan};
 
     % Dispatcher -> worker nodes: initial state and goal
-    \draw[wire] (-1.0,-3.35) -- (-1.0,-4.44);
-    \ball{(-1.0,-4.55)}
-    \draw[wire] (-1.0,-5.66) -- (-1.0,-4.74);
-    \sock{(-1.0,-4.55)}{180}{360}
-    \node[ilbl, anchor=east, align=right] at (-1.3,-4.55) {initial state,\\goal};
+    \draw[wire] (-1.0,-3.9) -- (-1.0,-4.84);
+    \figball{(-1.0,-4.95)}
+    \draw[wire] (-1.0,-6.0) -- (-1.0,-5.14);
+    \figsocket{(-1.0,-4.95)}{180}{360}
+    \node[ilbl, anchor=east, align=right] at (-1.3,-4.95) {initial state,\\goal};
 
     % Voter provides the vote result; its recipient is left open
     % (depends on the implementation of the voter)
     \draw[wire] (9.7,0) -- (9.7,0.6);
-    \ball{(9.7,0.71)}
+    \figball{(9.7,0.71)}
     \node[ilbl, anchor=south] at (9.7,0.9) {vote result};
 
     % Worker nodes -> voter: task plan
-    \draw[wire] (2.1,-6.7) -- (4.6,-6.7) -- (4.6,-1.9) -- (5.49,-1.9);
-    \ball{(5.6,-1.9)}
-    \draw[wire] (6.3,-1.9) -- (5.79,-1.9);
-    \sock{(5.6,-1.9)}{-90}{90}
-    \node[ilbl, anchor=south] at (5.45,-1.7) {task plan};
+    \draw[wire] (2.3,-6.9) -- (4.6,-6.9) -- (4.6,-2.2) -- (5.49,-2.2);
+    \figball{(5.6,-2.2)}
+    \draw[wire] (6.1,-2.2) -- (5.79,-2.2);
+    \figsocket{(5.6,-2.2)}{-90}{90}
+    \node[ilbl, anchor=south] at (5.2,-2.0) {task plan};
 
     % Worker nodes -> monitor: heartbeat
-    \draw[wire] (2.1,-7.6) -- (5.09,-7.6);
-    \ball{(5.2,-7.6)}
-    \draw[wire] (6.3,-7.6) -- (5.39,-7.6);
-    \sock{(5.2,-7.6)}{-90}{90}
-    \node[ilbl, anchor=south] at (5.2,-7.4) {heartbeat};
+    \draw[wire] (2.3,-7.9) -- (5.09,-7.9);
+    \figball{(5.2,-7.9)}
+    \draw[wire] (6.1,-7.9) -- (5.39,-7.9);
+    \figsocket{(5.2,-7.9)}{-90}{90}
+    \node[ilbl, anchor=south] at (5.2,-7.7) {heartbeat};
 
     % ---------------- Broadcast interfaces (halt, ready) ----------------
     % Monitor provides halt, requires ready
-    \draw[wire] (10.5,-7.0) -- (11.1,-7.0);
-    \ball{(11.21,-7.0)}
-    \node[ilbl, anchor=south] at (11.21,-6.8) {halt};
-    \draw[wire] (8.4,-8.8) -- (8.4,-9.3);
-    \sock{(8.4,-9.49)}{0}{180}
-    \node[ilbl, anchor=north] at (8.4,-9.55) {ready};
+    \draw[wire] (10.7,-7.3) -- (11.05,-7.3);
+    \figball{(11.16,-7.3)}
+    \node[ilbl, anchor=south] at (11.16,-7.1) {halt};
+    \draw[wire] (8.4,-9.5) -- (8.4,-10.0);
+    \figsocket{(8.4,-10.19)}{0}{180}
+    \node[ilbl, anchor=north] at (8.4,-10.25) {ready};
 
     % Worker nodes provide ready, require halt
-    \draw[wire] (0.9,-8.8) -- (0.9,-9.3);
-    \ball{(0.9,-9.41)}
-    \node[ilbl, anchor=north] at (0.9,-9.55) {ready};
-    \draw[wire] (-0.9,-8.8) -- (-0.9,-9.3);
-    \sock{(-0.9,-9.49)}{0}{180}
-    \node[ilbl, anchor=north] at (-0.9,-9.55) {halt};
+    \draw[wire] (0.9,-9.5) -- (0.9,-10.0);
+    \figball{(0.9,-10.11)}
+    \node[ilbl, anchor=north] at (0.9,-10.25) {ready};
+    \draw[wire] (-0.9,-9.5) -- (-0.9,-10.0);
+    \figsocket{(-0.9,-10.19)}{0}{180}
+    \node[ilbl, anchor=north] at (-0.9,-10.25) {halt};
 
     % Dispatcher requires halt and ready
     \draw[wire] (-1.3,0) -- (-1.3,0.5);
-    \sock{(-1.3,0.69)}{180}{360}
+    \figsocket{(-1.3,0.69)}{180}{360}
     \node[ilbl, anchor=south] at (-1.3,0.9) {halt};
     \draw[wire] (0,0) -- (0,0.5);
-    \sock{(0,0.69)}{180}{360}
+    \figsocket{(0,0.69)}{180}{360}
     \node[ilbl, anchor=south] at (0,0.9) {ready};
 
     % Voter requires halt
     \draw[wire] (8.4,0) -- (8.4,0.5);
-    \sock{(8.4,0.69)}{180}{360}
+    \figsocket{(8.4,0.69)}{180}{360}
     \node[ilbl, anchor=south] at (8.4,0.9) {halt};
   \end{tikzpicture}
 

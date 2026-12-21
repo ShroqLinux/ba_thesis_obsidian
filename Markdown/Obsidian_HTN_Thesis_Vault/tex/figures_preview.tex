@@ -4,10 +4,10 @@
 % Compile with LuaLaTeX (same engine as main.tex):
 %     latexmk -lualatex figures_preview.tex
 %
-% Shows every figure from figures/refactored/, which use only the shared
+% Shows every figure in figures/, which use only the shared
 % styles of figures/figure_styles.tex. main.tex and the chapters are not
-% touched. Set \comparetrue to place the original version (figures/) above
-% each refactored one.
+% touched. Set \comparetrue to place the original version (figures/backup/)
+% above each refactored one.
 % =====================================================================
 \documentclass[12pt,a4paper]{report}
 
@@ -46,10 +46,10 @@
   \section*{\texttt{\detokenize{#1}} \hfill{\normalsize\mdseries #2}}
   \ifcompare
     \subsection*{Original}
-    \input{figures/#1}
+    \input{figures/backup/#1}
     \subsection*{Refactored}
   \fi
-  \input{figures/refactored/#1}}
+  \input{figures/#1}}
 
 % tables are not TikZ figures and are shown unchanged
 \newcommand{\showtable}[2]{%

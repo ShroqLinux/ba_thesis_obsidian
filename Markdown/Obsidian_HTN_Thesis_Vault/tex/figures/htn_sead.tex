@@ -1,15 +1,10 @@
-% HTN figure (top-down) -- include in a chapter with \input{chapters/htn_figure}
-% Uses the compound/primitive/method styles and \htnpre from main.tex
+% HTN for a SEAD mission (top-down)
+% include with \input{figures/htn_sead}
+% Styles: figures/figure_styles.tex (htn tree, compound, primitive, method, \htnpre, \htnlegend)
 \begin{figure}[H]
   \centering
   \begin{forest}
-    for tree={
-      font=\footnotesize, align=center, inner sep=3pt, rounded corners=2pt,
-      minimum height=0.7cm,
-      l sep=0.8cm, s sep=0.25cm,
-      edge={draw=black!60, thick},
-      parent anchor=south, child anchor=north,
-    }
+    htn tree, for tree={s sep=0.25cm},
     [{\textbf{suppress-enemy-radar}}, compound
       [{m0: standard SEAD\htnpre{drone ready}}, method
         [{fly-to-\\area}, primitive]
@@ -30,13 +25,7 @@
   \end{forest}
 
   \medskip
-  % Legend
-  \begin{tikzpicture}[font=\scriptsize,
-      every node/.style={inner sep=2pt, rounded corners=2pt}]
-    \node[draw, double, fill=blue!8] (c) {compound task};
-    \node[draw, fill=white, right=6pt of c] (p) {primitive task};
-    \node[draw, dashed, fill=orange!8, right=6pt of p] (m) {method (with precondition)};
-  \end{tikzpicture}
+  \htnlegend
 
   \caption{HTN for a SEAD mission. The compound task
     \textit{suppress-enemy-radar} is decomposed by method \textit{m0} into

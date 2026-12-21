@@ -1,69 +1,57 @@
 % TMR voting cycle with swimlanes (UML activity diagram)
-% include with \input{chapters/voting_cycle}
-% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+% include with \input{figures/dispatcher_vote_coordination}
+% Styles: figures/figure_styles.tex
 \begin{figure}[H]
   \centering
-  \begin{tikzpicture}[
-      x=0.95cm, y=1.3cm,
-      >=latex,
-      font=\small,
-      action/.style ={draw, thick, rounded corners=6pt, fill=blue!6, align=center,
-                      minimum width=1.9cm, minimum height=0.8cm, inner sep=2pt},
-      init/.style   ={circle, fill=black, inner sep=0pt, minimum size=9pt},
-      final/.style  ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
-                      path picture={\fill (path picture bounding box.center) circle (3.5pt);}},
-      decision/.style={diamond, draw, thick, aspect=1, inner sep=0pt, minimum size=0.8cm},
-      bar/.style    ={fill=black, minimum width=4pt, minimum height=1.3cm, inner sep=0pt},
-      flow/.style   ={->, thick},
-      sync/.style   ={dashed, black!55},
-      synclbl/.style={font=\small, text=black!70},
-      lane/.style   ={font=\small\bfseries, rotate=90, text=black!65},
+  \begin{tikzpicture}[fig, x=0.95cm, y=1.3cm,
+      actstep/.style={action, minimum width=1.9cm, minimum height=0.8cm},
+      lane/.style={phase, font=\figfont\bfseries},
     ]
     % ---------------- Swimlanes ----------------
-    \draw[black!40] (-1.0,-3.0) rectangle (15.1,3.45);
-    \draw[black!40] (-1.0, 1.0) -- (15.1, 1.0);
-    \draw[black!40] (-1.0,-1.0) -- (15.1,-1.0);
-    \draw[black!40] (-0.35,-3.0) -- (-0.35,3.45);
+    \draw[phasesep] (-1.0,-3.0) rectangle (15.1,3.45);
+    \draw[phasesep] (-1.0, 1.0) -- (15.1, 1.0);
+    \draw[phasesep] (-1.0,-1.0) -- (15.1,-1.0);
+    \draw[phasesep] (-0.35,-3.0) -- (-0.35,3.45);
     \node[lane] at (-0.68, 2.22) {Dispatcher};
-    \node[lane] at (-0.68, 0.0) {Worker nodes};
-    \node[lane] at (-0.68,-2.0) {Voter};
+    \node[lane] at (-0.68, 0.0)  {Worker nodes};
+    \node[lane] at (-0.68,-2.0)  {Voter};
 
     % ---------------- Nodes ----------------
-    \node[init]     (ini)  at (0.2, 2.2)  {};
-    \node[bar]      (bar)  at (1.5, 2.2)  {};
-    \node[action]   (dist) at (3.4, 2.2)  {Distribute\\input};
-    \node[action]   (wrk)  at (5.35, 0.0)  {Worker nodes\\process};
-    \node[action]   (vot)  at (8.0,-1.8) {Voter\\resolution};
-    \node[decision] (dec)  at (10.5, 2.35) {};
-    \node[action]   (fwd)  at (12.65, 2.35) {Forward plan};
-    \node[action, fill=red!8] (dis) at (12.65, 1.35) {Discard result};
-    \node[final]    (f1)   at (14.55, 2.35) {};
-    \node[final]    (f2)   at (14.55, 1.35) {};
+    \node[umlstart] (ini)  at (0.2, 2.2)  {};
+    \node[forkbar, minimum height=1.3cm] (bar) at (1.5, 2.2) {};
+    \node[actstep]     (dist) at (3.4, 2.2)   {Distribute\\input};
+    \node[actstep]     (wrk)  at (5.35, 0.0)  {Worker nodes\\process};
+    \node[actstep]     (vot)  at (8.0,-1.8)   {Voter\\resolution};
+    \node[decision, minimum size=0.8cm] (dec) at (10.5, 2.35) {};
+    \node[actstep]     (fwd)  at (12.85, 2.35) {Forward plan};
+    \node[actstep, bad] (dis) at (12.85, 1.35) {Discard result};
+    \node[umlend]   (f1)   at (14.7, 2.35) {};
+    \node[umlend]   (f2)   at (14.7, 1.35) {};
 
-    \node[font=\small, align=center, above=2pt of dec] {Use vote\\result};
+    \node[tlbl, above=2pt of dec] {Use vote\\result};
 
     % ---------------- Flow ----------------
-    % Input data from several sources, joined by the dispatcher
+    % input data from several sources, joined by the dispatcher
     \coordinate (split) at (0.75, 2.2);
     \draw[thick] (ini) -- (split);
-    \draw[flow] (split) |- ([yshift= 0.42cm]bar.west);
-    \draw[flow] (split) --  (bar.west);
-    \draw[flow] (split) |- ([yshift=-0.42cm]bar.west);
-    \node[font=\scriptsize, text=black!70] at (0.85, 1.45) {input data};
+    \draw[trans] (split) |- ([yshift= 0.42cm]bar.west);
+    \draw[trans] (split) --  (bar.west);
+    \draw[trans] (split) |- ([yshift=-0.42cm]bar.west);
+    \node[note, muted] at (0.85, 1.45) {input data};
 
-    \draw[flow] (bar) -- (dist);
-    \draw[flow] (dist.south) |- (wrk.west);
-    \draw[flow] (wrk.south)  |- (vot.west);
-    \draw[flow] (vot.east) -- (9.6,-1.8) |- (dec.west);
-    \draw[flow] (dec.east) -- node[above] {yes} (fwd.west);
-    \draw[flow] (dec.south) |- node[below, pos=0.7] {no} (dis.west);
-    \draw[flow] (fwd) -- (f1);
-    \draw[flow] (dis) -- (f2);
+    \draw[trans] (bar) -- (dist);
+    \draw[trans] (dist.south) |- (wrk.west);
+    \draw[trans] (wrk.south)  |- (vot.west);
+    \draw[trans] (vot.east) -- (9.6,-1.8) |- (dec.west);
+    \draw[trans] (dec.east) -- node[tlbl, above] {yes} (fwd.west);
+    \draw[trans] (dec.south) |- node[tlbl, below, pos=0.7] {no} (dis.west);
+    \draw[trans] (fwd) -- (f1);
+    \draw[trans] (dis) -- (f2);
 
     % ---------------- Synchronisation points ----------------
     \foreach \x/\name in {2.05/sync1, 6.9/sync2, 9.3/sync3} {
-      \draw[sync] (\x, 3.45) -- (\x,-3.0);
-      \node[synclbl, below] at (\x,-3.0) {\name};
+      \draw[syncl] (\x, 3.45) -- (\x,-3.0);
+      \node[synct, below] at (\x,-3.0) {\name};
     }
   \end{tikzpicture}
 

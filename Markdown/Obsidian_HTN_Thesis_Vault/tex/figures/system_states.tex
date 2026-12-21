@@ -1,32 +1,22 @@
-% TMR system state machine (UML style) -- include with \input{figures/node_states}
-% Needs only TikZ + the positioning library (already loaded via forest in main.tex)
+% TMR system state machine (UML state diagram)
+% include with \input{figures/system_states}
+% Styles: figures/figure_styles.tex
 \begin{figure}[H]
   \centering
-  \begin{tikzpicture}[
-      >=latex,
-      font=\small,
-      state/.style ={draw, thick, rounded corners=8pt, fill=blue!6,
-                     minimum width=2.8cm, minimum height=1.0cm},
-      fail/.style  ={state, fill=red!8, draw=red!60!black},
-      init/.style  ={circle, fill=black, inner sep=0pt, minimum size=9pt},
-      final/.style ={circle, draw, thick, inner sep=0pt, minimum size=13pt,
-                     path picture={\fill (path picture bounding box.center) circle (3.5pt);}},
-      trans/.style ={->, thick},
-      lbl/.style   ={font=\scriptsize\itshape, text=black!70, align=center},
-    ]
+  \begin{tikzpicture}[fig]
     % States
-    \node[state]                       (act)  {Active};
-    \node[init,  above=1.3cm of act]   (ini)  {};
-    \node[final, left=2.6cm of act]    (fin)  {};
-    \node[state, right=3.4cm of act]   (stb)  {Standby};
-    \node[fail,  below=1.8cm of act]   (flt)  {Failure};
+    \node[umlstate]                       (act) {Active};
+    \node[umlstart, above=1.3cm of act]   (ini) {};
+    \node[umlend,   left=2.6cm of act]    (fin) {};
+    \node[umlstate, right=3.4cm of act]   (stb) {Standby};
+    \node[umlstate, bad, below=1.8cm of act] (flt) {Failure};
 
     % Transitions
-    \draw[trans] (ini) -- node[lbl, right] {system start-up} (act);
-    \draw[trans] (act) -- node[lbl, above] {mission end} (fin);
-    \draw[trans] (act) -- node[lbl, right] {node failure\\detected} (flt);
-    \draw[trans] (flt) -| node[lbl, below, pos=0.25] {recovery started} (stb);
-    \draw[trans] (stb) -- node[lbl, above] {normal operation\\resumes} (act);
+    \draw[trans] (ini) -- node[tlbl, right] {system start-up} (act);
+    \draw[trans] (act) -- node[tlbl, above] {mission end} (fin);
+    \draw[trans] (act) -- node[tlbl, right] {node failure\\detected} (flt);
+    \draw[trans] (flt) -| node[tlbl, below, pos=0.25] {recovery started} (stb);
+    \draw[trans] (stb) -- node[tlbl, above] {normal operation\\resumes} (act);
   \end{tikzpicture}
 
   \caption{System states of the TMR cluster.}

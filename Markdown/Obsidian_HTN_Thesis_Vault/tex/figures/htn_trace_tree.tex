@@ -1,29 +1,16 @@
 % SEAD HTN decomposition (illustrates Table tab:htn-trace)
-% include with \input{chapters/htn_trace_tree}
-% Uses the compound/primitive/method styles and \htnpre from main.tex
+% include with \input{figures/htn_trace_tree}
+% Styles: figures/figure_styles.tex (htn tree, chosen, notused, stepno, \htnpre)
 \begin{figure}[H]
   \centering
-  \tikzset{
-    stepno/.style   ={circle, fill=green!45!black, text=white, font=\scriptsize\bfseries,
-                    inner sep=0pt, minimum size=12pt},
-    notused/.style={draw=black!30, text=black!40, fill=black!3},
-  }
   \begin{forest}
-    for tree={
-      font=\footnotesize, align=center, inner sep=3pt, rounded corners=2pt,
-      minimum height=0.7cm,
-      l sep=0.8cm, s sep=0.6cm,
-      edge={draw=green!45!black, very thick},
-      parent anchor=south, child anchor=north,
-    }
+    htn tree, chosen, for tree={s sep=0.5cm, l sep=1.2cm},
     [{\textbf{suppress-enemy-radar}}, compound, label={[stepno]right:1}
       [{m0: standard SEAD\htnpre{drone ready}}, method
         [{fly-to-\\area}, primitive, label={[stepno]below:2}]
         [{find-radar}, compound, label={[stepno]right:3}
-          [{m1: passive\\search\htnpre{radar emitting}}, method, notused,
-            edge={draw=black!30, thick, dashed}
-            [{listen-\\passively}, primitive, notused,
-              edge={draw=black!30, thick, dashed}]
+          [{m1: passive\\search\htnpre{radar emitting}}, method, notused
+            [{listen-\\passively}, primitive, notused]
           ]
           [{m2: decoy\\search\htnpre{radar silent}}, method
             [{act-as-\\decoy}, primitive, label={[stepno]below:4}]
@@ -38,7 +25,7 @@
   \end{forest}
 
   \medskip
-  {\small $s_0 = \{\htnfact{drone-ready},\ \htnfact{at-base},\ \htnfact{radar-silent}\}$}
+  {\figfont $s_0 = \{\htnfact{drone-ready},\ \htnfact{at-base},\ \htnfact{radar-silent}\}$}
 
   \caption[Decomposition of the SEAD HTN]{%
     Decomposition of the SEAD HTN for the initial state $s_0$.
