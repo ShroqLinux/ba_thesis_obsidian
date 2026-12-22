@@ -49,7 +49,7 @@
     \draw[trans] (dis) -- (f2);
 
     % ---------------- Synchronisation points ----------------
-    \foreach \x/\name in {2.05/sync1, 6.9/sync2, 9.3/sync3} {
+    \foreach \x/\name in {2.05/sync1, 6.9/sync2} {
       \draw[syncl] (\x, 3.45) -- (\x,-3.0);
       \node[synct, below] at (\x,-3.0) {\name};
     }
@@ -60,7 +60,7 @@
     input data and distributes it to all worker nodes, whose results are
     passed to the voter. The dispatcher then decides whether the vote
     result can be used and either forwards the task plan or discards it. The dashed lines
-    \emph{sync1}--\emph{sync3} mark the synchronization points between
+    \emph{sync1} and \emph{sync2} mark the synchronization points between
     the stages.}
   \label{fig:dispatcher-vote-coordination}
 \end{figure}
