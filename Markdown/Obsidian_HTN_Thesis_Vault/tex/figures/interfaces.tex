@@ -54,12 +54,12 @@
     \figball{(1.3,0.71)}
     \node[ilbl, anchor=west] at (1.5,0.75) {final task plan};
 
-    % Dispatcher -> worker nodes: initial state and goal
+    % Dispatcher -> worker nodes: initial state and high-level task
     \draw[wire] (-1.0,-3.9) -- (-1.0,-4.84);
     \figball{(-1.0,-4.95)}
     \draw[wire] (-1.0,-6.0) -- (-1.0,-5.14);
     \figsocket{(-1.0,-4.95)}{180}{360}
-    \node[ilbl, anchor=east, align=right] at (-1.3,-4.95) {initial state,\\goal};
+    \node[ilbl, anchor=east, align=right] at (-1.3,-4.95) {initial state,\\high-level task};
 
     % Voter provides the vote result; its recipient is left open
     % (depends on the implementation of the voter)

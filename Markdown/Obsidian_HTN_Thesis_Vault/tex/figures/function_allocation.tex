@@ -14,7 +14,7 @@
     \foreach \d in {0.16,0.08}
       \draw[thick, data] (-3.8+\d,0.0+\d) rectangle (3.8+\d,-3.85+\d);
     \node[hdr, data]  (wh) at (0,0)      {Worker nodes (\(\times 3\))};
-    \node[body, data] (wb) at (wh.south) {\figitem{Receive initial state and goal}
+    \node[body, data] (wb) at (wh.south) {\figitem{Receive initial state and high-level task}
       \figitem{Compute task plan (HTN with SHOP)}
       \figitem{Send task plan to the voter}
       \figitem{Send periodic heartbeat messages}

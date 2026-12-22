@@ -37,7 +37,7 @@
     \draw[fault] (src.east) -- node[note, above] {input data} (disp.west);
     % 2: dispatcher -> planner nodes (no check of the initial state)
     \draw[fault] (disp.south) -- (1.9,-0.75) -| (4.0,-2.26);
-    \node[note, badtext, anchor=south west] at (2.0,-0.72) {initial state, goal};
+    \node[note, badtext, anchor=south west] at (2.0,-0.72) {initial state, high-level task};
     % 3: planner nodes -> voter
     \draw[fault] (5.6,-2.26) -- (5.6,-0.75) -| (vot.south);
     \node[note, badtext, anchor=south] at (6.65,-0.72) {identical task plans};
