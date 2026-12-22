@@ -133,6 +133,8 @@ Once the voter has reached a result, it must be decided how this result is used 
 
 If an actuator system has a constraint or requirement that necessitates complete verification, e.g. because of sequence of tasks or a critical task that must execute atomically, the use of a progressive voter may be excluded. For this, the voter must be designed as an atomic voter, which means that the voter only confirms the plan after every task has been verified. If a single task cannot be verified, the plan is rejected as a whole and none of its tasks are executed as illustrated in Figure~\ref{fig:atomic-voter}. There is no implication that these implementation designs are mutually exclusive, there can be combinations in one system or two cooperating systems where one uses an atomic voter while the other uses a progressive voter. The progressive voter is mentioned here to show that there are other possible designs which can be used in a real system.
 
+Since the local parameters of the worker nodes differ even in fault-free operation, none of the individual task plans corresponds correctly to the result of the vote. The voter therefore compiles a final task plan from the verified tasks, consisting of the agreed task identifiers and global parameters together with the reference value \(x_{med}\) of each local parameter. Only this plan is passed to the dispatcher, which performs the rule check and forwards it to the actuators. As the plan is not transmitted again by the worker nodes after voting, it cannot be altered between verification and execution. In turn, the voter takes on a more critical role, as it not only compares the plans but also produces the plan that is executed.
+
 \input{figures/atomic_voter}
 
 \subsection{State Synchronization and Dispatcher}
