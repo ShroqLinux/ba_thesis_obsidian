@@ -175,3 +175,5 @@ change all sections (7 places) where hashes were mentioned. DONE.    Test cases 
 change dispatcher to use first plan received, NOT arbitrary selection DONE
 
 estimated WCET can be determined because of DFS
+
+logic change: voter must select final task plan, subsequent changes in functional logic must be added. Worker nodes no longer send their plan to dispatcher, voter does. Figures must be adjusted accordingly.
