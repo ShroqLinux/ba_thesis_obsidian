@@ -5,8 +5,8 @@
   \centering
   \begin{tikzpicture}[fig, x=1cm, y=0.9cm]
     % Lifeline positions
-    \def\xa{0} \def\xd{2.4} \def\xp{5.0} \def\xq{7.1} \def\xr{9.2} \def\xv{11.5}
-    \def\ybot{-9.8}
+    \def\xa{0} \def\xd{2.4} \def\xp{5.0} \def\xq{7.3} \def\xr{9.6} \def\xv{12.0}
+    \def\ybot{-8.0}
 
     % Heads
     \node[head, ext]  (ac) at (\xa,0.4) {Actuators};
@@ -20,41 +20,32 @@
 
     % dispatcher: passive while planning and verification take place
     \draw[life] (di.south) -- (\xd,-1.0);
-    \draw[black!30, line width=4pt] (\xd,-1.0) -- (\xd,-6.15);
-    \node[note, muted, font=\fignotefont\itshape, rotate=90] at (\xd-0.3,-3.6) {passive};
-    \draw[life] (\xd,-6.15) -- (\xd,\ybot);
+    \draw[black!30, line width=4pt] (\xd,-1.0) -- (\xd,-5.75);
+    \node[note, muted, font=\fignotefont\itshape, rotate=90] at (\xd-0.3,-3.3) {passive};
+    \draw[life] (\xd,-5.75) -- (\xd,\ybot);
 
     % ---------------- Planning ----------------
     \foreach \x in {\xp,\xq,\xr}
-      \node[exec, minimum height=0.8cm] at (\x,-1.4) {compute\\task plan};
+      \node[exec, minimum height=0.8cm] at (\x,-1.5) {read sensors,\\compute\\task set};
 
-    % ---------------- Parameters to the voter ----------------
-    \draw[msg] (\xp,-2.6) -- node[mlbl, above, pos=0.12] {per-task parameters} (\xv,-2.6);
-    \draw[msg] (\xq,-2.95) -- (\xv,-2.95);
-    \draw[msg] (\xr,-3.3) -- (\xv,-3.3);
-    \draw[syncl] (4.1,-3.65) -- (12.4,-3.65);
-    \node[synct, anchor=west] at (12.45,-3.65) {sync2};
+    % ---------------- Task sets to the voter ----------------
+    \draw[msg] (\xp,-2.8) -- node[mlbl, above, pos=0.12] {task set} (\xv,-2.8);
+    \draw[msg] (\xq,-3.15) -- (\xv,-3.15);
+    \draw[msg] (\xr,-3.5) -- (\xv,-3.5);
+    \draw[syncl] (4.1,-3.85) -- (12.9,-3.85);
+    \node[synct, anchor=west] at (12.95,-3.85) {sync2};
 
-    % ---------------- Atomic verification ----------------
-    \node[exec, minimum height=0.8cm] at (\xv,-4.45) {compare all\\tasks (atomic)};
-    \draw[syncl] (4.1,-5.2) -- (12.4,-5.2);
-    \node[synct, anchor=west] at (12.45,-5.2) {sync3};
+    % ---------------- Atomic verification and compilation ----------------
+    \node[exec, minimum height=0.95cm] at (\xv,-4.75) {compare all tasks,\\compile final plan};
 
-    % ---------------- Confirmation to the worker nodes ----------------
-    \draw[reply] (\xv,-5.75) -- node[mlbl, above, pos=0.16] {confirmation} (\xp,-5.75);
-    \node[rcv] at (\xq,-5.75) {};
-    \node[rcv] at (\xr,-5.75) {};
+    % ---------------- Final task plan to the dispatcher ----------------
+    \draw[msg] (\xv,-5.75) -- node[mlbl, above, pos=0.5] {final task plan} (\xd,-5.75);
 
-    % ---------------- Task plans to the dispatcher ----------------
-    \draw[msg] (\xp,-6.5) -- node[mlbl, above, pos=0.5] {task plan} (\xd,-6.5);
-    \draw[msg] (\xq,-6.85) -- (\xd,-6.85);
-    \draw[msg] (\xr,-7.2) -- (\xd,-7.2);
-
-    % ---------------- Selection and delivery ----------------
-    \node[exec, minimum width=1.9cm] at (\xd,-8.1) {select one plan\\(identical)};
-    \draw[msg] (\xd,-9.05) -- node[mlbl, above] {task plan} (\xa,-9.05);
+    % ---------------- Rule check and delivery ----------------
+    \node[exec, minimum width=1.9cm] at (\xd,-6.5) {rule check};
+    \draw[msg] (\xd,-7.25) -- node[mlbl, above] {task plan} (\xa,-7.25);
   \end{tikzpicture}
 
-  \caption{End of the voting cycle: verification and delivery of the task plan.}
+  \caption{End of the voting cycle: verification, compilation and delivery of the final task plan.}
   \label{fig:output-sequence}
 \end{figure}
