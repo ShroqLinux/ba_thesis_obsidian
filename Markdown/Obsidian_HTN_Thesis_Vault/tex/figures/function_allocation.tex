@@ -25,12 +25,13 @@
     \node[hdr, ctrl]  (vh) at (8.2,0)    {Voter};
     \node[body, ctrl] (vb) at (vh.south) {\figitem{Receive task plans of all worker nodes}
       \figitem{Determine majority result}
+      \figitem{Compile final task plan}
       \figitem{Clear state on halt}};
 
     % ---------------- Dispatcher ----------------
     \node[hdr, ctrl]  (dh) at (0,-4.45)  {Dispatcher};
     \node[body, ctrl] (db) at (dh.south) {\figitem{Collect input data from all sources}
-      \figitem{Distribute identical input to the workers}
+      \figitem{Distribute global data to the workers}
       \figitem{Decide whether the vote result can be used}
       \figitem{Forward voted plan to downstream systems}
       \figitem{Discard unusable result}
