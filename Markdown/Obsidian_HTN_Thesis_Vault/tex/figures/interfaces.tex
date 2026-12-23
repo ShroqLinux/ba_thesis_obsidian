@@ -17,7 +17,7 @@
     % Dispatcher (top left, x = -2.3 .. 2.3): spans y = 0 .. -3.9
     \node[hdr, ctrl]  (dh) at (0,0)  {Dispatcher};
     \node[body, ctrl, minimum height=3.3cm] (db) at (dh.south) {%
-      receive\_input()\\ distribute\_input()\\ decide\_result()\\
+      receive\_input()\\ distribute\_input()\\ rule\_check()\\
       forward\_plan()\\ discard\_result()\\ halt\_cycle()\\ restart\_cycle()};
     \figcompicon{([xshift=-0.35cm]dh.east)}
 
