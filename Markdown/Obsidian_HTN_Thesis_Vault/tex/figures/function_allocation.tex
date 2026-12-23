@@ -32,7 +32,7 @@
     \node[hdr, ctrl]  (dh) at (0,-4.45)  {Dispatcher};
     \node[body, ctrl] (db) at (dh.south) {\figitem{Collect input data from all sources}
       \figitem{Distribute global data to the workers}
-      \figitem{Decide whether the vote result can be used}
+      \figitem{Perform rule check on the final plan}
       \figitem{Forward voted plan to downstream systems}
       \figitem{Discard unusable result}
       \figitem{Halt cycle on failure broadcast}
