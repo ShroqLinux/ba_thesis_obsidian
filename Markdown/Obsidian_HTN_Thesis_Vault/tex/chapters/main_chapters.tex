@@ -106,7 +106,7 @@ Figure ~\ref{fig:function-allocation} shows the four components of the TMR clust
 
 \input{figures/interfaces}
 
-The components defined so far fall into two groups with different roles. The dispatcher, voter and monitor coordinate the system, while the worker nodes carry out the computation. This helps in separatinhg the data plane from the control plane, which is useful to centralize the control logic \parencite{kurose_computer_2017}. The control plane is responsible for the system's behavior, while the data plane carries out the actual computation. This separation allows for a more modular design, where the control logic can be modified or replaced without affecting the computation of the worker nodes, and vice versa. As a starting point, the following architecture concept in Figure~\ref{fig:architecture} will be used as a reference.
+The components defined so far fall into two groups with different roles. The dispatcher, voter and monitor coordinate the system, while the worker nodes carry out the computation. This helps in separating the data plane from the control plane, which is useful to centralize the control logic \parencite{kurose_computer_2017}. The control plane is responsible for the system's behavior, while the data plane carries out the actual computation. This separation allows for a more modular design, where the control logic can be modified or replaced without affecting the computation of the worker nodes, and vice versa. As a starting point, the following architecture concept in Figure~\ref{fig:architecture} will be used as a reference.
 
 \input{figures/architecture}
 

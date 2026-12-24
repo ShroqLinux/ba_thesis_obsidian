@@ -149,8 +149,8 @@ const arrows = {
 };
 label('input', 3.5, -0.2, 'initial state, goal<br>(high-level tasks)', 'right');
 label('monitor', 4.8, -0.75, '<div style="text-align:center">monitoring,<br>state management</div>', 'center');
-label('plan', 6.3, -0.2, 'task plan<br><span style="color:#6b7280">hash sets · confirmed plan</span>');
-label('actor', 7.0, 3.45, 'task plan <span style="color:#6b7280">(rule check passed)</span>', 'center');
+label('plan', 6.3, -0.2, 'task plan<br><span style="color:#6b7280">task sets to the voter</span>');
+label('actor', 7.0, 3.45, 'final task plan <span style="color:#6b7280">(compiled by the voter, rule check passed)</span>', 'center');
 
 // worker rows inside the planner box
 let workers = [];
@@ -219,7 +219,7 @@ function render(d) {
   else if (REPLAY) document.getElementById('mainLink').href = '/replay';
   if (REPLAY && window.setReplayLiveLink) window.setReplayLiveLink(onSysPort ? '/' : '/system');
   document.getElementById('note').textContent =
-    `Actor nodes are a black box: execution is simulated by the planner nodes; the status shown is ${d.track_worker}'s execution. ` +
+    'Actor nodes are a black box (not simulated): the status shown is the last task plan the dispatcher published to them. ' +
     'Arrows light up when a message passes on that path.';
 }
 

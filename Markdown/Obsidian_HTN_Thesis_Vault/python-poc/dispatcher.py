@@ -1,6 +1,10 @@
 """
-Dispatcher: publishes the ready SEAD scenarios, one at a time, on the
-`input_task` topic. Each worker node plans for every input task it receives.
+Dispatcher: coordinates the start and the end of every voting cycle.
+At the start it distributes the global state (initial state and
+high-level task) of the ready SEAD scenarios, one at a time, on the
+`input_task` topic; each worker node plans for every input task it
+receives. At the end it rule-checks the final task plan the voter compiled
+and forwards it to the actuators.
 
 The dispatcher is a long-running service controlled over MQTT:
 
@@ -25,13 +29,14 @@ then waits for all workers again and, if the task in flight when the
 failure happened has no voter verdict, re-sends it (request id
 "<run_id>-<index>r<n>") before continuing the run.
 
-Rule check (end of the voting cycle, thesis fig. rule-check): after the voter
-has confirmed a plan, the workers send it to the dispatcher (worker_plan).
-The dispatcher checks it pair by pair against the rule set (rules.py); the
-first forbidden pair discards the plan. Only if every pair passes does it
-send dispatcher/confirmed, on which the workers start executing. Progress is
-published on dispatcher/rule_check, the rule set (retained) on
-dispatcher/rules. Demo mode: 2 s per pair.
+Rule check (end of the voting cycle, thesis fig. rule-check): the voter
+sends the final task plan it compiled (voter/final_plan). The dispatcher
+checks it pair by pair against the rule set (rules.py); the first forbidden
+pair discards the plan. Only if every pair passes does it forward the plan
+to the actuators (actuators/task_plan). A plan the voter rejected never
+reaches the dispatcher: the dispatcher discards the result on the voter's
+verdict (voter/events). Progress is published on dispatcher/rule_check, the
+rule set (retained) on dispatcher/rules. Demo mode: 2 s per pair.
 
 Every run gets a run_id; request ids are "<run_id>-<index>", so they stay
 unique across runs and dispatcher restarts.
@@ -62,8 +67,7 @@ from rules import check_plan, rule_set
 from protocol import (TOPIC_INPUT_TASK, TOPIC_HEARTBEAT, TOPIC_DISPATCHER_CONTROL,
                       TOPIC_DISPATCHER_STATUS, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY,
                       TOPIC_VOTER_EVENTS, TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo,
-                      TOPIC_WORKER_PLAN, TOPIC_RULE_CHECK, TOPIC_DISPATCHER_CONFIRMED,
-                      TOPIC_RULES,
+                      TOPIC_FINAL_PLAN, TOPIC_RULE_CHECK, TOPIC_ACTUATORS, TOPIC_RULES,
                       make_input_task, TOPIC_RESET, reset_exit, Activity)
 
 MQTT_HOST = os.environ.get('MQTT_HOST', 'localhost')
@@ -90,8 +94,7 @@ ALIVE_WINDOW = 3.0           # a worker counts as alive if it beat within this (
 #   4. backup_drone  uav1 is down for maintenance after three sorties; the
 #                    backup uav2 attacks radar1, active again in area_a
 #   5. second_radar  radar1 is suppressed; uav1 moves on to radar2 in area_c
-# Left out: not_ready (no plan exists) and shutdown (same plan as emitting;
-# it only differs in a world event during execution).
+# Left out: not_ready (no plan exists) and the scenarios of the test cases.
 MISSION_ORDER = ['emitting', 'silent', 'area_b', 'backup_drone', 'second_radar']
 
 
@@ -120,38 +123,26 @@ class Dispatcher:
 
     # --- node failure / system ready ------------------------------------------
 
-    # --- rule check of confirmed plans -----------------------------------------
+    # --- rule check of the final plan ---------------------------------------------
 
-    def worker_plan(self, msg):
-        """A worker sends the voter-confirmed plan; the first submission per
-        request is checked, later ones are recorded (and compared)."""
-        rid, worker = msg['request_id'], msg['worker_id']
+    def final_plan(self, msg):
+        """The voter sends the final task plan: check it against the rule set."""
+        rid = msg['request_id']
         if self.suspended.is_set():
-            log(f'{rid}: plan from {worker} ignored (suspended)')
+            log(f'{rid}: final plan ignored (suspended)')
             return
         with self.lock:
-            rec = self.rule_checks.get(rid)
-            if rec is None:
-                rec = self.rule_checks[rid] = {
-                    'request_id': rid, 'scenario': msg.get('scenario'), 'state': 'checking',
-                    'plan': msg['plan'], 'pairs': [], 'submitted': [worker],
-                    'mismatch': [], 'failed_pair': None, 'history': []}
-                while len(self.rule_checks) > 200:
-                    self.rule_checks.pop(next(iter(self.rule_checks)))
-                start, gen = True, self.rc_gen
-            else:
-                start = False
-                if worker not in rec['submitted']:
-                    rec['submitted'].append(worker)
-                if msg['plan'] != rec['plan'] and worker not in rec['mismatch']:
-                    rec['mismatch'].append(worker)
-        if start:
-            self._rc_event(rec, 'received', f'plan from {worker} ({len(msg["plan"])} tasks): '
-                           f'checking {max(len(msg["plan"]) - 1, 0)} pairs')
-            threading.Thread(target=self._rule_check, args=(rec, gen), daemon=True).start()
-        else:
-            self._rc_event(rec, 'submitted', f'plan from {worker}' +
-                           (' (DIFFERS from the checked plan)' if worker in rec['mismatch'] else ''))
+            if rid in self.rule_checks:
+                return                         # already checked
+            rec = self.rule_checks[rid] = {
+                'request_id': rid, 'scenario': msg.get('scenario'), 'state': 'checking',
+                'plan': msg['plan'], 'pairs': [], 'failed_pair': None, 'history': []}
+            while len(self.rule_checks) > 200:
+                self.rule_checks.pop(next(iter(self.rule_checks)))
+            gen = self.rc_gen
+        self._rc_event(rec, 'received', f'final plan from the voter ({len(msg["plan"])} tasks): '
+                       f'checking {max(len(msg["plan"]) - 1, 0)} pairs')
+        threading.Thread(target=self._rule_check, args=(rec, gen), daemon=True).start()
 
     def _rule_check(self, rec, gen):
         for res in check_plan(rec['plan']):
@@ -171,12 +162,13 @@ class Dispatcher:
             rec['failed_pair'] = failed
         if failed:
             self._rc_event(rec, 'failed', f'{failed["a"]} must not be followed by '
-                           f'{failed["b"]}: plan discarded, nothing executed')
+                           f'{failed["b"]}: plan discarded, nothing forwarded')
         else:
-            self.client.publish(TOPIC_DISPATCHER_CONFIRMED, json.dumps({
-                'request_id': rec['request_id'], 'plan': rec['plan'], 'ts': time.time()}), qos=1)
+            self.client.publish(TOPIC_ACTUATORS, json.dumps({
+                'request_id': rec['request_id'], 'scenario': rec['scenario'],
+                'plan': rec['plan'], 'ts': time.time()}), qos=1)
             self._rc_event(rec, 'passed', f'all {len(rec["pairs"])} pairs allowed: '
-                           f'confirmation sent, execution may start')
+                           f'plan forwarded to the actuators')
 
     def _rc_event(self, rec, event, message):
         rec['history'].append({'event': event, 'message': message, 'ts': time.time()})
@@ -230,6 +222,13 @@ class Dispatcher:
             self.verdicts[ev['request_id']] = ev['state']
             while len(self.verdicts) > 500:
                 self.verdicts.pop(next(iter(self.verdicts)))
+        # an unusable result: nothing reaches the actuators
+        if ev.get('event') == 'rejected':
+            log(f'{ev["request_id"]}: voter rejected the plan: result discarded')
+            self.activity('discarded', f'voter rejected the plan ({ev.get("reason")}): '
+                          f'result discarded, nothing forwarded', request_id=ev['request_id'])
+        elif ev.get('event') == 'no_plan':
+            log(f'{ev["request_id"]}: no plan exists: nothing forwarded')
 
     # --- status ---------------------------------------------------------------
 
@@ -437,7 +436,7 @@ def main():
             return
         log(f'connected to {MQTT_HOST}:{MQTT_PORT}')
         c.publish(TOPIC_RULES, json.dumps(rule_set()), qos=1, retain=True)
-        c.subscribe([(TOPIC_WORKER_PLAN, 1), (TOPIC_HEARTBEAT, 0), (TOPIC_DISPATCHER_CONTROL, 1),
+        c.subscribe([(TOPIC_FINAL_PLAN, 1), (TOPIC_HEARTBEAT, 0), (TOPIC_DISPATCHER_CONTROL, 1),
                      (TOPIC_RESET, 1),
                      (TOPIC_NODE_FAILURE, 1), (TOPIC_SYSTEM_READY, 1), (TOPIC_VOTER_EVENTS, 1),
                      (TOPIC_CONFIG, 1)])
@@ -452,11 +451,11 @@ def main():
             command = msg.payload.decode(errors='replace').strip().lower()
             log(f'control: {command}')
             dispatcher.control(command)
-        elif msg.topic == TOPIC_WORKER_PLAN:
+        elif msg.topic == TOPIC_FINAL_PLAN:
             try:
-                dispatcher.worker_plan(json.loads(msg.payload))
+                dispatcher.final_plan(json.loads(msg.payload))
             except (ValueError, KeyError) as e:
-                log(f'invalid worker_plan: {e!r}')
+                log(f'invalid final plan: {e!r}')
         elif msg.topic in (TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_VOTER_EVENTS,
                            TOPIC_CONFIG):
             try:

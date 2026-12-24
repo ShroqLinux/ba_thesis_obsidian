@@ -1,33 +1,44 @@
 """
-Shared MQTT topics and message helpers for dispatcher, workers and voter.
+Shared MQTT topics and message helpers for dispatcher, workers, voter and
+monitor.
 
-input_task   (dispatcher -> workers), JSON, QoS 1:
+input_task   (dispatcher -> workers), JSON, QoS 1: the global state
     {"request_id": "1796819341-2", "run_id": "1796819341", "source": "dispatcher",
      "scenario": "area_b", "title": "...",
-     "mission": [["suppress_enemy_radar", "uav1", "radar1"]],
-     "state": {"drone_ready": {"uav1": true}, ...}, "ts": 1796819341.8}
+     "mission": [["suppress_enemy_radar", "uav1", "radar1"]],      high-level task
+     "state": {"drone_ready": {"uav1": true}, ...}, "ts": 1796819341.8}   initial state
 
-plan_result  (each worker -> voter), JSON, QoS 1:
+plan_result  (each worker -> voter), JSON, QoS 1: the worker's task set
     {"request_id": "1796819341-2", "scenario": "area_b", "worker_id": "worker-2",
-     "success": true, "plan": [["fly_to_area", "uav1", "area_b"], ...],
-     "hashes": [{"task_id": "T00", "name": ..., "params": [...], "hash": ...}, ...],
+     "success": true,
+     "local_state": {"position": {"uav1": [1203.1, 852.4]}, "heading": {...}, ...},
+     "tasks": [{"task_id": "T00", "name": "fly_to_area",
+                "params": [{"name": "drone", "scope": "global", "value": "uav1"}, ...,
+                           {"name": "heading", "scope": "local", "value": 73.8}, ...]},
+               ...],                                   (see params.task_set)
+     "plan": [["fly_to_area", "uav1", "area_b", [1203.1, 852.4], 73.8, 95.6], ...],
      "tree": [...decomposition tree, see planner.py...],
      "planning_ms": 0.4, "ts": ...}
+
+voter/final_plan  (voter -> dispatcher), JSON, QoS 1: the final task plan the
+    voter compiled from the verified tasks (agreed task names and global
+    parameters, reference value x_med of every local parameter); sent only
+    if every task was verified:
+    {"request_id": ..., "scenario": ..., "source": ...,
+     "plan": [["fly_to_area", "uav1", "area_b", [1203.1, 852.4], 73.8, 95.6], ...], "ts": ...}
+
+actuators/task_plan  (dispatcher -> actuators), JSON, QoS 1: the final task
+    plan after the rule check passed. The actuators are a black box (not
+    simulated); the web UI shows the published plan.
+    {"request_id": ..., "scenario": ..., "plan": [...], "ts": ...}
 
 source is "dispatcher" or "web" (a scenario run from the web UI).
 
 sead/activity/<node>  (every component -> web UI), JSON, retained, QoS 1:
     what the component is doing, published by the component itself on
     every change (see Activity), e.g.
-    {"node": "worker-2", "state": "awaiting_vote",
-     "text": "hash set sent; waiting for the voter", "ts": ...}
-input_task also carries "events": world events applied during execution.
-
-sead/workers/<id>/execution  (each worker), JSON, QoS 1: one message per
-    execution step of the worker's plan for a request (see
-    planner.execute_plan), e.g.
-    {"request_id": ..., "worker_id": "worker-1", "event": "done", "step": 2,
-     "action": ["suppress_radar", "uav1", "radar1"], "state": {...}, "ts": ...}
+    {"node": "worker-2", "state": "sent",
+     "text": "task set sent to the voter", "ts": ...}
 """
 
 import json
@@ -36,18 +47,15 @@ import time
 TOPIC_INPUT_TASK = 'input_task'
 TOPIC_PLAN_RESULT = 'plan_result'
 TOPIC_HEARTBEAT = 'sead/workers/+/heartbeat'
-TOPIC_EXECUTION = 'sead/workers/+/execution'
 TOPIC_VOTER_EVENTS = 'voter/events'               # JSON per request state change
 TOPIC_VOTER_ONLINE = 'voter/online'               # "online"/"offline", retained
-TOPIC_VOTER_CONFIRMED = 'voter/confirmed'         # voter -> workers: plan confirmed,
-                                                  # execution may start (only on confirm)
+TOPIC_FINAL_PLAN = 'voter/final_plan'             # voter -> dispatcher: final task plan
+                                                  # (only if every task was verified)
 
 # Dispatcher rule check (end of the voting cycle)
-TOPIC_WORKER_PLAN = 'worker_plan'                 # worker -> dispatcher: confirmed plan,
-                                                  # sent after voter/confirmed
 TOPIC_RULE_CHECK = 'dispatcher/rule_check'        # dispatcher: rule-check state per request
-TOPIC_DISPATCHER_CONFIRMED = 'dispatcher/confirmed'   # dispatcher -> workers: rules passed,
-                                                      # execution may start (only on pass)
+TOPIC_ACTUATORS = 'actuators/task_plan'           # dispatcher -> actuators: final task plan
+                                                  # (only if the rule check passed)
 TOPIC_RULES = 'dispatcher/rules'                  # the rule set, retained
 
 # Failure handling
@@ -62,7 +70,7 @@ CONFIG = {
     'demo': False,             # demo mode: artificial delays to make each step visible
 }
 
-# Delay between plan calculation and transmission of the hash set from a
+# Delay between plan calculation and transmission of the task set from a
 # worker to the voter (seconds, always applied; demo mode adds its stagger)
 PUBLISH_DELAY = 3.0
 
@@ -70,9 +78,8 @@ PUBLISH_DELAY = 3.0
 DEMO = {
     # Paced so that each phase of a cycle outlasts the monitor's 5 s heartbeat
     # timer: a fault injected at the start of a phase is detected inside it.
-    #   publish  0-9 s | voting 9-18 s | rule check 18-28 s | execution 28-34 s
-    'publish_delay_per_worker': 3.0,   # worker-N publishes its hash set after N * this
-    'vote_timeout': 15.0,              # voter: wait for all hash sets (covers the stagger)
+    #   publish 3-12 s | voting 12-21 s | rule check 21-31 s | next input at 40 s
+    'publish_delay_per_worker': 3.0,   # worker-N publishes its task set after N * this
     'check_delay_per_task': 1.5,       # voter: per task compared
     'rule_check_delay_per_pair': 2.0,  # dispatcher: per task pair checked
     'dispatch_interval': 40.0,         # between dispatcher input tasks
@@ -126,7 +133,7 @@ def topic_activity(node):
 class Activity:
     """A component's own report of its current activity, published on every
     change of what it does: JSON, retained, QoS 1, on sead/activity/<node>:
-        {"node": "voter", "state": "receiving", "text": "hash set from worker-2, 2/3",
+        {"node": "voter", "state": "receiving", "text": "task set from worker-2, 2/3",
          "ts": ..., ...extra fields}
     state is a short keyword of the component, text one line for people.
     Only the web UI reads it; no component acts on another's activity.
@@ -163,7 +170,6 @@ def make_input_task(request_id, scenario_key, source, run_id=None):
         'title': sc['title'],
         'mission': [list(t) for t in sead_htn.mission_of(sc)],
         'state': state_to_dict(sc['state']()),
-        'events': sc['events'],
         'ts': time.time(),
     }
 

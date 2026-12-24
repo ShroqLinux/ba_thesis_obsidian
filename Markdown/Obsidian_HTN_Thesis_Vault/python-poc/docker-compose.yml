@@ -4,7 +4,6 @@ x-worker: &worker
   environment: &worker-env
     MQTT_HOST: mosquitto
     HEARTBEAT_INTERVAL: "1.0"
-    EXEC_STEP_DELAY: "1.0"       # simulated execution: seconds per plan step
   depends_on:
     mosquitto:
       condition: service_healthy
@@ -23,7 +22,8 @@ services:
       timeout: 5s
       retries: 10
 
-  # SEAD HTN workers: each loads the domain and publishes a heartbeat.
+  # SEAD HTN workers: each loads the domain, publishes a heartbeat, reads its
+  # own simulated sensors (local state) and sends its task set to the voter.
   # Three redundant instances sharing the definition in x-worker below,
   # each with its own fixed WORKER_ID.
   worker-1:
@@ -66,15 +66,16 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # Atomic voter: waits for the hash sets of all three workers, matches them
-  # task by task (2 of 3) and confirms only after the whole plan is checked.
+  # Atomic voter: waits for the task sets of all three workers (sync2, no
+  # timeout), votes task by task (global parameters exact, local parameters
+  # within eps of x_med, 2 of 3) and, only after the whole plan is verified,
+  # sends the compiled final task plan to the dispatcher.
   voter:
     build: .
     command: ["python", "voter.py"]
     environment:
       MQTT_HOST: mosquitto
       EXPECTED_WORKERS: worker-1,worker-2,worker-3
-      VOTE_TIMEOUT: "5"
     depends_on:
       mosquitto:
         condition: service_healthy

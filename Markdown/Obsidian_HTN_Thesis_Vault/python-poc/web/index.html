@@ -63,14 +63,12 @@
   .m-chosen > .method .badge { background:var(--chosen); }
   .m-not_applicable > .method .badge, .m-failed > .method .badge { background:var(--muted); }
   .m-unused, .m-untried, .m-not_applicable, .m-failed { opacity:.45; }
-  .a-running { border-color:var(--run); background:#fff4e0; box-shadow:0 0 0 2px #fcd9a0; }
-  .a-done    { border-color:var(--ok); background:#e8f6ec; }
-  .a-failed  { border-color:var(--fail); background:#fde8e8; }
   .step { display:block; color:var(--muted); font-size:10px; }
 
   ol.plan { margin:0; padding-left:0; list-style:none; font:12px ui-monospace, monospace; }
   ol.plan li { padding:2px 4px; border-radius:3px; }
-  .hash { display:block; color:var(--muted); font-size:10px; }
+  .local { color:var(--chosen); }
+  .scope { font:9px system-ui; color:var(--muted); margin-left:2px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
   .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); } .dot.offline, .dot.failed { background:var(--fail); }
   #workers small { color:var(--muted); }
@@ -110,6 +108,16 @@
   table.votes th { font:10px system-ui; color:var(--muted); text-align:left; padding:2px 4px; }
   table.votes td.agree { color:var(--ok); } table.votes td.dissent { color:var(--fail); background:#fde8e8; }
   table.votes td.end { color:var(--muted); }
+  table.votes td { font:11px ui-monospace, monospace; padding:2px 4px; white-space:nowrap; }
+  table.votes tr.lp td { font-size:10px; color:var(--muted); }
+  table.votes tr.lp td.agree { color:var(--ok); } table.votes tr.lp td.dissent { color:var(--fail); }
+  table.votes .ref { font-weight:700; }
+  /* published task plan (to the actuators) */
+  #pubState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
+              color:#fff; background:var(--muted); }
+  #pubState.waiting { background:var(--run); } #pubState.published { background:var(--ok); }
+  #pubState.discarded { background:var(--fail); }
+  #pubReason { font-size:12px; margin:6px 0; }
   #voterLog { font:11px ui-monospace, monospace; margin-top:6px; background:#f3f4f6; padding:6px;
               border-radius:4px; white-space:pre-wrap; max-height:120px; overflow:auto; }
   /* system / failure handling */
@@ -156,9 +164,6 @@
   .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
   button.run { font:inherit; padding:5px 12px; border:0; border-radius:4px; background:var(--chosen); color:#fff; cursor:pointer; }
   button.run:disabled { opacity:.5; cursor:default; }
-  #status { font-weight:600; }
-  #log { font:11px ui-monospace, monospace; max-height:180px; overflow:auto; margin:8px 0 0;
-         background:#f3f4f6; padding:6px; border-radius:4px; white-space:pre-wrap; }
 </style>
 </head>
 <body>
@@ -168,7 +173,7 @@
     <a id="replayLink" href="/replay" target="_blank" title="step through recorded runs">replay ↗</a>
     <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
     <button id="resetBtn" class="live-only" title="clear test-case faults, restart every component with empty state, clear the UI state and the replay recordings">reset system</button>
-    <label class="live-only" title="slow motion: staggered hash sets, task-by-task voting and rule check">
+    <label class="live-only" title="slow motion: staggered task sets, task-by-task voting and rule check">
       <input type="checkbox" id="cfgDemo"> demo mode</label>
   </div>
 </header>
@@ -197,7 +202,10 @@
       <ol class="disp" id="dispList"></ol>
     </section>
     <section><h2>Scenarios</h2><div id="scenarios" class="live-only"></div></section>
-    <section><h2>Initial state</h2><table id="init"></table><div id="events"></div></section>
+    <section><h2>Global state <span class="info">initial state, from the dispatcher</span></h2>
+      <table id="init"></table></section>
+    <section><h2>Local state <span class="track" id="localLabel"></span>
+      <span class="info">own sensors</span></h2><table id="local"></table></section>
   </div>
   <div class="col">
     <section><h2>HTN &amp; decomposition <span class="track" id="trackLabel"></span>
@@ -217,19 +225,16 @@
       <h2>Dispatcher rule check</h2>
       <div><span id="ruleState">-</span></div>
       <div id="ruleReason"></div>
-      <div class="chips" id="ruleChips"></div>
       <div id="rulePairs"></div>
       <div id="ruleLog"></div>
       <details id="ruleSetBox"><summary>rule set (allowed A → B)</summary><div id="ruleSet"></div></details>
     </section>
     </div>
     <section>
-      <h2>Live execution</h2>
-      <div class="controls">
-        <span id="status"></span>
-      </div>
-      <table id="world"></table>
-      <div id="log"></div>
+      <h2>Published task plan <span class="info">dispatcher → actuators (black box)</span></h2>
+      <div><span id="pubState">-</span></div>
+      <div id="pubReason"></div>
+      <div id="published"></div>
     </section>
     </div>
   </div>
@@ -241,16 +246,20 @@ const $ = id => document.getElementById(id);
 // replay cursor (replay.js) instead of the live stream; controls disabled.
 const REPLAY = !!window.REPLAY;
 const api = p => REPLAY ? p + (p.includes('?') ? '&' : '?') + 'replay=1' : p;
-let scenarios = [], current = null, source = null, lastState = null;
+let scenarios = [], current = null, source = null;
 
-const fmtTask = t => `${t[0]}(${t.slice(1).join(', ')})`;
+// a parameter value: a position [x, y] as (x, y)
+const fmtArg = v => Array.isArray(v) ? `(${v.join(', ')})` : String(v);
+const fmtTask = t => `${t[0]}(${t.slice(1).map(fmtArg).join(', ')})`;
+const UNIT = {position: 'm', heading: '°', airspeed: 'kn'};
+const fmtLocal = (name, v) => Array.isArray(v) ? `(${v.map(x => x.toFixed(1)).join(', ')})`
+                                               : `${Number(v).toFixed(1)} ${UNIT[name] || ''}`;
 const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
-function stateTable(el, state, prev) {
+function stateTable(el, state) {
   el.innerHTML = Object.entries(state).map(([k, v]) => {
-    const changed = prev && JSON.stringify(prev[k]) !== JSON.stringify(v);
-    const val = Object.entries(v).map(([a, b]) => `${a}: ${b}`).join(', ');
-    return `<tr><td>${k}</td><td class="${changed ? 'changed' : ''}">${esc(val)}</td></tr>`;
+    const val = Object.entries(v).map(([a, b]) => `${a}: ${fmtArg(b)}`).join(', ');
+    return `<tr><td>${k}</td><td>${esc(val)}</td></tr>`;
   }).join('');
 }
 
@@ -258,7 +267,7 @@ function renderNode(n) {
   if (n.type === 'action') {
     const step = n.step !== undefined ? `<span class="step">T${String(n.step).padStart(2, '0')}</span>` : '';
     const attr = n.step !== undefined ? ` data-step="${n.step}"` : '';
-    const args = n.args.length ? `<small>${esc(n.args.join(', '))}</small>` : '';
+    const args = n.args.length ? `<small>${esc(n.args.map(fmtArg).join(', '))}</small>` : '';
     return `<li><span class="node action"${attr}>${step}${esc(n.name)}${args}</span></li>`;
   }
   const args = n.args.length ? `<small>${esc(n.args.join(', '))}</small>` : '';
@@ -271,9 +280,11 @@ function renderNode(n) {
   return `<li><span class="node task">${esc(n.name)}${args}</span><ul>${methods}</ul></li>`;
 }
 
-// The tree, plan and execution live-track one worker (worker-1 by default):
-// /api/live pushes its plans ("plan") and execution steps ("exec"), whether
-// the input task came from the dispatcher or from a scenario run here.
+// The tree, task set and local state live-track one worker (worker-1 by
+// default): /api/live pushes its plans ("plan"), whether the input task came
+// from the dispatcher or from a scenario run here, and the voter's
+// comparison ("vote"), the rule check ("rule") and the plan published to the
+// actuators ("published").
 let view = null;            // request currently shown
 let tracked = 'worker-1';   // tracked worker id
 let pendingRun = null;      // request id of a run from this page, awaiting a plan
@@ -286,10 +297,6 @@ function placeholder(msg) {
   $('tree').innerHTML = `<p class="placeholder">${esc(msg)}</p>`;
 }
 
-function setStatus(text, color) {
-  $('status').textContent = text; $('status').style.color = color;
-}
-
 function render(v) {
   view = v;
   highlightScenario(v.scenario);
@@ -298,55 +305,51 @@ function render(v) {
                               (v.planning_ms != null ? ` · planned in ${v.planning_ms} ms` : '');
   $('mission').textContent = v.mission.map(fmtTask).join(', ');
   stateTable($('init'), v.state);
-  $('events').innerHTML = v.events.map(e =>
-    `<p><small>World event after step ${e.after_step + 1}: ${e.set[0]}[${e.set[1]}] := ${e.set[2]}</small></p>`).join('');
+  $('localLabel').textContent = `${v.worker_id}`;
+  $('local').innerHTML = Object.entries(v.local_state || {}).map(([k, d]) =>
+    `<tr><td>${esc(k)}</td><td>${Object.entries(d).map(([a, b]) => `${esc(a)}: ${esc(fmtLocal(k, b))}`).join(', ')}</td></tr>`).join('');
   $('tree').innerHTML = `<ul>${v.tree.map(renderNode).join('')}</ul>`;
-  // the tracked worker's current plan (its latest plan_result); execution by
-  // the actor nodes is not marked here
-  $('planLabel').textContent = `${v.worker_id}'s current plan`;
+  // the tracked worker's task set: global parameters (exact vote) and local
+  // parameters (own sensors, inexact vote) marked
+  $('planLabel').textContent = `${v.worker_id}'s task set`;
   $('plan').innerHTML = v.success
-    ? `<ol class="plan">${v.hashes.map((h, i) => `<li><b>${h.task_id}</b> ${esc(fmtTask(v.plan[i]))}
-         <span class="hash" title="${h.hash}">${h.hash.slice(0, 16)}</span></li>`).join('')}</ol>`
+    ? `<ol class="plan">${v.tasks.map(t => `<li><b>${t.task_id}</b> ${esc(t.name)}(${t.params.map(p =>
+         p.scope === 'local'
+           ? `<span class="local" title="local parameter: own sensors, voted inexactly">${esc(p.name)}=${esc(fmtLocal(p.name, p.value))}</span>`
+           : `<span title="global parameter: voted exactly">${esc(fmtArg(p.value))}</span>`).join(', ')})</li>`).join('')}</ol>
+       <small class="scope"><span class="local">blue</span>: local parameters (own sensors, inexact vote);
+       others global (exact vote)</small>`
     : `<div class="noplan">No plan found</div>`;
-  $('log').textContent = '';
-  setStatus('waiting', 'var(--muted)');
-  stateTable($('world'), v.state); lastState = v.state;
-  (v.execution || []).forEach(applyExec);      // replay steps that already happened
   renderVote(v.vote, v.request_id);
   renderRule(v.rule_check, v.request_id);
+  renderPublished();
 }
 
-// one execution step of the tracked worker
-function applyExec(e) {
-  if (!view || e.request_id !== view.request_id) return;
-  const show = st => { stateTable($('world'), st, lastState); lastState = st; };
-  switch (e.event) {
-    case 'awaiting_vote':
-                    show(e.state); log(`planned: waiting for voter confirmation`);
-                    setStatus('waiting for voter confirmation', 'var(--run)'); break;
-    case 'awaiting_dispatcher':
-                    log('voter confirmed: plan sent to the dispatcher for the rule check');
-                    setStatus('waiting for dispatcher rule check', 'var(--run)'); break;
-    case 'start':   view.execStarted = true; show(e.state);
-                    log(`dispatcher confirmed: ${e.worker_id} executes the confirmed plan`);
-                    setStatus('executing', 'var(--run)'); break;
-    case 'running': mark(e.step, 'running'); log(`> ${fmtTask(e.action)}`); break;
-    case 'done':    mark(e.step, 'done'); show(e.state); log('  ok'); break;
-    case 'world':   show(e.state); log(`! world change: ${e.change[0]}[${e.change[1]}] := ${e.change[2]}`); break;
-    case 'failed':  mark(e.step, 'failed'); log(`  FAILED: preconditions of ${e.action[0]} do not hold`); break;
-    case 'end':
-      if (e.status === 'aborted') { mark(e.step, 'aborted'); log(`  aborted: ${e.reason || 'cancelled'}`); }
-      log(`end: ${e.status}`);
-      setStatus(e.status, e.status === 'success' ? 'var(--ok)' : e.status === 'aborted' ? 'var(--muted)' : 'var(--fail)');
-      break;
-  }
+// the plan the dispatcher published to the actuators, or why there is none
+function renderPublished() {
+  if (!view) return;
+  const pub = view.published, vote = view.vote ? view.vote.state : null;
+  const rc = view.rule_check ? view.rule_check.state : null;
+  let state = 'waiting', text = 'waiting for the voter and the rule check';
+  if (pub) { state = 'published'; text = `published at ${new Date(pub.ts * 1000).toLocaleTimeString()}`; }
+  else if (vote === 'rejected') { state = 'discarded'; text = `voter rejected the plan: ${view.vote.reason}`; }
+  else if (vote === 'no_plan') { state = 'discarded'; text = 'no plan exists: nothing to publish'; }
+  else if (vote === 'discarded' || rc === 'discarded') { state = 'discarded'; text = 'cycle aborted by a node failure'; }
+  else if (rc === 'failed') { state = 'discarded'; text = 'rule check failed: plan discarded'; }
+  else if (vote === 'confirmed') text = 'final plan with the dispatcher: rule check';
+  else if (view.worker_id === 'local') { state = ''; text = 'local mode: no voter, no dispatcher'; }
+  $('pubState').className = state;
+  $('pubState').textContent = {waiting: 'waiting', published: 'published', discarded: 'not published', '': '-'}[state];
+  $('pubReason').textContent = text;
+  $('published').innerHTML = pub ? `<ol class="plan">${pub.plan.map((t, i) =>
+    `<li><b>T${String(i).padStart(2, '0')}</b> ${esc(fmtTask(t))}</li>`).join('')}</ol>` : '';
 }
 
-// voter state for the shown request: waiting -> receiving -> confirmed | rejected | incomplete | no_plan
-const VOTE_LABEL = {checking: 'checking task by task', discarded: 'hash sets discarded (node failure)',
-                    waiting: 'waiting for hash sets', receiving: 'receiving hash sets',
-                    confirmed: 'plan confirmed', rejected: 'plan rejected',
-                    incomplete: 'incomplete (timeout)', no_plan: 'agreed: no plan'};
+// voter state for the shown request: waiting -> receiving -> confirmed | rejected | no_plan
+const VOTE_LABEL = {checking: 'checking task by task', discarded: 'task sets discarded (node failure)',
+                    waiting: 'waiting for task sets (sync2)', receiving: 'receiving task sets',
+                    confirmed: 'verified: final plan sent to the dispatcher', rejected: 'plan rejected',
+                    no_plan: 'agreed: no plan'};
 
 function renderVote(vote, requestId) {
   if (!vote) {
@@ -356,15 +359,6 @@ function renderVote(vote, requestId) {
     return;
   }
   if (!view || vote.request_id !== (requestId || view.request_id)) return;
-  // the voter confirms back to the workers only on "confirmed"; any other
-  // final verdict means the plan is never executed
-  if (['rejected', 'incomplete', 'discarded', 'no_plan'].includes(vote.state)
-      && !view.execStarted && !view.notExecuted) {
-    view.notExecuted = true;
-    const why = vote.state === 'no_plan' ? 'nothing to execute (no plan)' : `not executed (voter: ${vote.state})`;
-    log(`${why}${vote.reason ? `: ${vote.reason}` : ''}`);
-    setStatus(why, vote.state === 'no_plan' ? 'var(--muted)' : 'var(--fail)');
-  }
   const n = vote.expected.length;
   $('voterState').className = vote.state;
   $('voterState').textContent = VOTE_LABEL[vote.state] +
@@ -372,20 +366,31 @@ function renderVote(vote, requestId) {
   $('voterReason').textContent = vote.reason || '';
   $('voterChips').innerHTML = vote.expected.map(w =>
     `<span class="chip ${vote.received.includes(w) ? 'got' : ''}">${vote.received.includes(w) ? '✓' : '…'} ${esc(w)}</span>`).join('');
+  // per task: task name and global parameters (exact, ✓ = in the majority);
+  // below it every local parameter: each worker's value and its distance d to
+  // the reference x_med (bold), accepted if d <= eps; last column: x_med
   $('voterTable').innerHTML = vote.tasks && vote.tasks.length ? `<table class="votes">
-    <tr><th>task</th>${vote.expected.map(w => `<th>${esc(w)}</th>`).join('')}<th></th></tr>
-    ${vote.tasks.map((t, i) => `<tr class="${vote.state === 'checking' && i === vote.tasks.length - 1 ? 'latest' : ''}"><td>${t.end ? '(end)' : t.task_id}</td>${vote.expected.map(w => {
-        const h = t.votes[w];
-        const cls = t.agree.includes(w) ? (t.end ? 'end' : 'agree') : 'dissent';
-        return `<td class="${cls}" title="${h || 'no task'}">${h ? h.slice(0, 8) : '—'}</td>`;
-      }).join('')}<td>${t.ok ? '✓' : '✗'}</td></tr>`).join('')}</table>` : '';
+    <tr><th>task</th>${vote.expected.map(w => `<th>${esc(w)}</th>`).join('')}<th>x_med</th></tr>
+    ${vote.tasks.map((t, i) => {
+      const latest = vote.state === 'checking' && i === vote.tasks.length - 1 ? 'latest' : '';
+      const head = `<tr class="${latest}"><td>${t.end ? '(end)' : `${t.task_id} ${esc(t.name || '?')}`}</td>${vote.expected.map(w => {
+          const cls = t.agree.includes(w) ? (t.end ? 'end' : 'agree') : 'dissent';
+          return `<td class="${cls}" title="${esc(t.votes[w])}">${t.agree.includes(w) ? '✓' : '✗'}</td>`;
+        }).join('')}<td>${t.ok ? '✓' : '✗ not verified'}</td></tr>`;
+      const lps = (t.locals || []).map(lp => `<tr class="lp"><td>&nbsp;↳ ${esc(lp.name)} (ε ${lp.eps} ${esc(lp.unit)})</td>${vote.expected.map(w => {
+          if (lp.values[w] === undefined) return '<td>—</td>';
+          const ok = lp.accepted.includes(w), ref = w === lp.ref_worker;
+          return `<td class="${ok ? 'agree' : 'dissent'}" title="d = ${lp.dist[w]} ${esc(lp.unit)}"><span class="${ref ? 'ref' : ''}">${esc(fmtLocal(lp.name, lp.values[w]))}</span>${ref ? '' : ` d=${lp.dist[w]}`}</td>`;
+        }).join('')}<td class="ref">${esc(fmtLocal(lp.name, lp.x_med))}</td></tr>`).join('');
+      return head + lps;
+    }).join('')}</table>` : '';
   const t0 = vote.history.length ? vote.history[0].ts : 0;
   $('voterLog').textContent = vote.history.map(h =>
     `+${((h.ts - t0) * 1000).toFixed(1).padStart(7)} ms  ${h.event}: ${h.message}`).join('\n');
 }
 
 // dispatcher rule check for the shown request
-const RULE_LABEL = {checking: 'checking task pairs', passed: 'rules passed: execution confirmed',
+const RULE_LABEL = {checking: 'checking task pairs', passed: 'rules passed: plan forwarded to the actuators',
                     failed: 'rule violated: plan discarded', discarded: 'aborted (node failure)'};
 let ruleSet = null;
 
@@ -401,8 +406,8 @@ function renderRule(rc, requestId) {
   if (!rc) {
     const v = view.vote ? view.vote.state : null;
     $('ruleState').className = ''; $('ruleReason').textContent = '';
-    $('ruleState').textContent = 'waiting for a voter-confirmed plan';
-    $('ruleChips').innerHTML = ''; $('ruleLog').textContent = '';
+    $('ruleState').textContent = 'waiting for the final plan from the voter';
+    $('ruleLog').textContent = '';
     // show the pairs that will be checked, greyed out
     const plan = view.plan || [];
     $('rulePairs').innerHTML = plan.length > 1 ? `<table class="pairs">${plan.slice(1).map((b, i) =>
@@ -414,10 +419,6 @@ function renderRule(rc, requestId) {
   $('ruleState').textContent = RULE_LABEL[rc.state] || rc.state;
   const last = rc.history[rc.history.length - 1];
   $('ruleReason').textContent = ['passed', 'failed', 'discarded'].includes(rc.state) ? last.message : '';
-  $('ruleChips').innerHTML = (view.vote ? view.vote.expected : rc.submitted).map(w => {
-    const got = rc.submitted.includes(w), bad = rc.mismatch.includes(w);
-    return `<span class="chip ${got && !bad ? 'got' : ''}">${got ? (bad ? '≠' : '✓') : '…'} ${esc(w)}</span>`;
-  }).join('');
   const plan = rc.plan;
   const rows = [];
   for (let i = 0; i < plan.length - 1; i++) {
@@ -433,12 +434,6 @@ function renderRule(rc, requestId) {
   const t0 = rc.history.length ? rc.history[0].ts : 0;
   $('ruleLog').textContent = rc.history.map(h =>
     `+${((h.ts - t0) * 1000).toFixed(0).padStart(5)} ms  ${h.event}: ${h.message}`).join('\n');
-  // the dispatcher confirms back to the workers only if every pair passed
-  if (['failed', 'discarded'].includes(rc.state) && !view.execStarted && !view.notExecuted) {
-    view.notExecuted = true;
-    log(`not executed (dispatcher: ${rc.state === 'failed' ? 'rule check failed' : 'aborted'}): ${last.message}`);
-    setStatus(`not executed (dispatcher: ${rc.state === 'failed' ? 'rule violated' : 'aborted'})`, 'var(--fail)');
-  }
 }
 
 async function showRequest(requestId) {
@@ -447,7 +442,7 @@ async function showRequest(requestId) {
 }
 
 // (a) run a scenario: publish it as an input task; the tracked worker's plan
-// and execution then arrive over the live stream like any other
+// and the rest of the cycle then arrive over the live stream like any other
 async function select(key) {
   if (REPLAY) return;
   highlightScenario(key);
@@ -480,22 +475,12 @@ function connectLive() {
     else if (!view) placeholder(`Select a scenario to run it on ${tracked}, or start the dispatcher.`);
   });
   on('plan', v => { if (pendingRun === v.request_id) pendingRun = null; render(v); });
-  on('exec', applyExec);
   on('system', renderSystem);
   on('config', renderConfig);
-  on('vote', vote => { if (view && vote.request_id === view.request_id) { view.vote = vote; renderVote(vote); renderRule(view.rule_check); } });
-  on('rule', rc => { if (view && rc.request_id === view.request_id) { view.rule_check = rc; renderRule(rc); } });
+  on('vote', vote => { if (view && vote.request_id === view.request_id) { view.vote = vote; renderVote(vote); renderRule(view.rule_check); renderPublished(); } });
+  on('rule', rc => { if (view && rc.request_id === view.request_id) { view.rule_check = rc; renderRule(rc); renderPublished(); } });
+  on('published', p => { if (view && p.request_id === view.request_id) { view.published = p; renderPublished(); } });
 }
-
-function mark(step, cls) {
-  document.querySelectorAll(`[data-step="${step}"]`).forEach(el => {
-    el.classList.remove('running', 'a-running');
-    if (cls === 'aborted') return;
-    el.classList.add(el.tagName === 'LI' ? cls : 'a-' + cls);
-  });
-}
-
-function log(msg) { $('log').textContent += msg + '\n'; $('log').scrollTop = 1e9; }
 
 const DISP_COLORS = {running:'var(--chosen)', waiting:'var(--run)', finished:'var(--ok)',
                      stopped:'var(--fail)', offline:'var(--fail)', idle:'var(--muted)',

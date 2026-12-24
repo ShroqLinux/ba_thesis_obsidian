@@ -1,39 +1,49 @@
 """
-Atomic voter.
+Atomic voter (thesis: subsection Voter).
 
 For every request the voter
-  1. waits until it has received the per-task hash sets (plan_result) of ALL
-     expected workers -- it starts waiting as soon as it sees the input_task,
-  2. then matches the three hash sets task by task (position i of every set
-     holds the hash of plan step i, see task_hash.py): a task passes if a
-     majority of workers (2 of 3) produced the same hash,
+  1. waits until it has received the task sets (plan_result) of ALL expected
+     workers -- sync2. There is no timeout: a worker that stops responding is
+     detected by the monitor, whose node failure makes the voter discard the
+     request,
+  2. compares the task sets task by task (position i of every set holds
+     plan step i, see params.task_set):
+       - the task name and every global parameter must match exactly: a
+         majority of workers (2 of 3) must deliver the same,
+       - every local parameter is compared by inexact voting among the
+         workers of that majority: the reference x_med is the value closest
+         to the others (median of three scalars, for a position the one
+         closest to the other two, see params.reference); a value x_i is
+         accepted if d(x_i, x_med) <= eps, with d and eps of that parameter
+         (params.LOCAL); a majority (2 of 3) must be accepted,
   3. and only after the ENTIRE plan has been checked decides atomically:
-     confirmed if every task passed, otherwise rejected. Dissenting workers
-     are reported per task for diagnosis.
-If not all hash sets arrive within VOTE_TIMEOUT seconds, the request is
-"incomplete" and nothing is confirmed.
+     if every task was verified, it compiles the final task plan (agreed
+     task names and global parameters, x_med for every local parameter)
+     and sends it to the dispatcher (voter/final_plan); otherwise the plan
+     is rejected and nothing is sent. Outvoted workers are reported per task
+     and parameter for diagnosis.
 
 Node failure (system/node_failure from the monitor): the voter suspends,
-discards every hash set it holds for undecided requests and clears its
+discards every task set it holds for undecided requests and clears its
 state. It then waits (standby) until the failed worker has restarted and
 sent system/ready, and resumes only then.
 
-Demo mode (system/config): the match is revealed task by task ("checking",
-1.5 s per task, hash sets awaited up to 15 s) and the verdict is still published only after the last
-task.
+Demo mode (system/config): the comparison is revealed task by task
+("checking", 1.5 s per task) and the verdict is still published only after
+the last task.
 
 Topics:
     in   input_task      start waiting for a request
-    in   plan_result     hash sets from the workers
-    in   system/node_failure   suspend, discard hash sets, restart
+    in   plan_result     task sets from the workers
+    in   system/node_failure   suspend, discard task sets, clear state
     in   system/reset    full reset: exit (Docker restarts it)
     in   system/ready    from a restarted worker: resume once every failed node is ready
     out  voter/events    JSON, QoS 1: the request's voter state after every
                          change (waiting -> receiving -> confirmed | rejected
-                         | incomplete | no_plan)
-    out  voter/confirmed JSON, QoS 1: sent ONLY when a plan is confirmed --
-                         {request_id, confirmed_plan}; the workers start
-                         executing on it (nothing is sent for other verdicts)
+                         | no_plan, or discarded on a node failure)
+    out  voter/final_plan  JSON, QoS 1: sent ONLY when every task was
+                         verified -- {request_id, scenario, source, plan}:
+                         the final task plan, to the dispatcher
     out  voter/online    "online" / "offline", retained (offline = last will)
     out  sead/activity/voter  JSON, retained: what the voter is doing (see
                          protocol.Activity), published on every change
@@ -42,7 +52,6 @@ Environment:
     MQTT_HOST         broker host                        (default: localhost)
     MQTT_PORT         broker port                        (default: 1883)
     EXPECTED_WORKERS  comma-separated worker ids  (default: worker-1,worker-2,worker-3)
-    VOTE_TIMEOUT      seconds to wait for all hash sets  (default: 5)
 """
 
 import json
@@ -54,8 +63,9 @@ from collections import Counter
 
 import paho.mqtt.client as mqtt
 
+from params import LOCAL, distance, reference, fmt
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
-                      TOPIC_VOTER_ONLINE, TOPIC_VOTER_CONFIRMED, TOPIC_NODE_FAILURE,
+                      TOPIC_VOTER_ONLINE, TOPIC_FINAL_PLAN, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY,
                       TOPIC_CONFIG, CONFIG, DEMO, apply_config, demo, TOPIC_RESET, reset_exit,
                       Activity)
@@ -65,7 +75,6 @@ MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
 EXPECTED = [w.strip() for w in
             os.environ.get('EXPECTED_WORKERS', 'worker-1,worker-2,worker-3').split(',')
             if w.strip()]
-TIMEOUT = float(os.environ.get('VOTE_TIMEOUT', '5'))
 MAX_REQUESTS = 200
 
 
@@ -74,60 +83,109 @@ def log(msg):
 
 
 ###############################################################################
-# Matching (pure function, no MQTT)
+# Voting (pure functions, no MQTT)
 
-def match(hash_sets, plan_found, expected):
-    """Match the hash sets of all workers task by task.
+def task_key(task):
+    """The part of a task that must match exactly: its name, the names and
+    scopes of its parameters and the values of its global parameters."""
+    if task is None:
+        return None                       # the worker's plan has ended before this position
+    return json.dumps([task['name']] + [
+        [p['name'], p['scope']] + ([p['value']] if p['scope'] == 'global' else [])
+        for p in task['params']], separators=(',', ':'))
 
-    hash_sets   {worker_id: [{'task_id', 'name', 'params', 'hash'}, ...]}
+
+def label(task):
+    """A task as one line, e.g. fly_to_area(uav1, area_a, ~(1203.1, 852.4) m, ...)."""
+    if task is None:
+        return '(plan ended)'
+    return f'{task["name"]}(' + ', '.join(
+        ('~' if p['scope'] == 'local' else '') + fmt(p['name'], p['value'])
+        for p in task['params']) + ')'
+
+
+def vote(task_sets, plan_found, expected):
+    """Compare the task sets of all workers task by task.
+
+    task_sets   {worker_id: [{'task_id', 'name', 'params'}, ...]}
     plan_found  {worker_id: bool}   whether the worker found a plan
     expected    list of worker ids (quorum = majority of them)
 
-    Returns (verdict, tasks, confirmed_plan):
-      verdict         'confirmed' | 'rejected' | 'no_plan'
-      tasks           per position: task, votes per worker, agree/dissent, ok
-      confirmed_plan  the majority plan if confirmed, else []
+    Returns (verdict, tasks, final_plan):
+      verdict     'confirmed' | 'rejected' | 'no_plan'
+      tasks       per position: the votes, the local parameters with x_med,
+                  distances and accepted workers, agree/dissent, ok
+      final_plan  the compiled final task plan if confirmed, else []
     The verdict is only decided after every position has been checked."""
     quorum = len(expected) // 2 + 1
 
     no_plan = [w for w in expected if not plan_found.get(w, False)]
     if len(no_plan) >= quorum:
-        verdict = 'no_plan' if all(not hash_sets.get(w) for w in no_plan) else 'rejected'
+        verdict = 'no_plan' if all(not task_sets.get(w) for w in no_plan) else 'rejected'
         return verdict, [], []
 
-    # A worker whose plan has no task at position i votes None ("the plan ends
-    # here"), so a majority can also agree on a shorter plan.
-    length = max(len(hash_sets.get(w, [])) for w in expected)
+    length = max(len(task_sets.get(w, [])) for w in expected)
     tasks = []
     for i in range(length):
-        votes = {}
-        for w in expected:
-            hs = hash_sets.get(w, [])
-            votes[w] = hs[i]['hash'] if i < len(hs) else None
-        majority, n = Counter(votes.values()).most_common(1)[0]
-        if n < quorum:                    # no majority: nobody agrees
-            majority, agree = None, []
-        else:
-            agree = [w for w in expected if votes[w] == majority]
-        ref = next((hash_sets[w][i] for w in agree if majority is not None), None)
-        tasks.append({
-            'index': i,
-            'task_id': ref['task_id'] if ref else f'T{i:02d}',
-            'name': ref['name'] if ref else None,
-            'params': ref['params'] if ref else None,
-            'majority_hash': majority,
-            'votes': votes,
-            'agree': agree,
-            'dissent': [w for w in expected if w not in agree],
-            'end': n >= quorum and majority is None,   # majority: plan has ended
-            'ok': n >= quorum,
-        })
+        entry = {w: (task_sets.get(w, [])[i] if i < len(task_sets.get(w, [])) else None)
+                 for w in expected}
+        keys = {w: task_key(entry[w]) for w in expected}
+        majority, n = Counter(keys.values()).most_common(1)[0]
+        rec = {'index': i, 'task_id': f'T{i:02d}', 'name': None, 'globals': [], 'locals': [],
+               'votes': {w: label(entry[w]) for w in expected}, 'end': False, 'final': None}
+        if n < quorum:                                   # no majority for the task itself
+            rec.update(agree=[], dissent=list(expected), ok=False)
+            tasks.append(rec)
+            continue
+        same = [w for w in expected if keys[w] == majority]
+        if majority is None:                             # a majority: the plan has ended
+            rec.update(end=True, agree=same, dissent=[w for w in expected if w not in same],
+                       ok=True)
+            tasks.append(rec)
+            continue
+
+        ref_task = entry[same[0]]
+        agree, ok, final_args = set(same), True, []
+        for j, p in enumerate(ref_task['params']):
+            if p['scope'] == 'global':
+                rec['globals'].append({'name': p['name'], 'value': p['value']})
+                final_args.append(p['value'])
+                continue
+            values = {w: entry[w]['params'][j]['value'] for w in same}
+            ref_worker, x_med = reference(p['name'], values)
+            dist = {w: round(distance(p['name'], v, x_med), 2) for w, v in values.items()}
+            eps = LOCAL[p['name']]['eps']
+            accepted = [w for w in same if dist[w] <= eps]
+            p_ok = len(accepted) >= quorum
+            rec['locals'].append({'name': p['name'], 'unit': LOCAL[p['name']]['unit'],
+                                  'eps': eps, 'values': values, 'x_med': x_med,
+                                  'ref_worker': ref_worker, 'dist': dist,
+                                  'accepted': accepted, 'ok': p_ok})
+            agree &= set(accepted)
+            ok = ok and p_ok
+            final_args.append(x_med)
+        rec.update(name=ref_task['name'], agree=[w for w in expected if w in agree],
+                   dissent=[w for w in expected if w not in agree], ok=ok,
+                   final=[ref_task['name']] + final_args)
+        tasks.append(rec)
 
     # atomic decision: only now, with every task checked
     if tasks and all(t['ok'] for t in tasks):
-        plan = [[t['name']] + list(t['params']) for t in tasks if not t['end']]
-        return 'confirmed', tasks, plan
+        return 'confirmed', tasks, [t['final'] for t in tasks if not t['end']]
     return 'rejected', tasks, []
+
+
+def outvoted(tasks, worker):
+    """Where `worker` was outvoted, e.g. ['T00 position: 36.8 m > 13 m', 'T02']."""
+    out = []
+    for t in tasks:
+        if worker not in t['dissent']:
+            continue
+        bad = [f'{t["task_id"]} {lp["name"]}: {lp["dist"][worker]:g} {lp["unit"]} > '
+               f'{lp["eps"]:g} {lp["unit"]}' for lp in t['locals']
+               if worker in lp['dist'] and worker not in lp['accepted']]
+        out += bad or [f'{t["task_id"]} task']
+    return out
 
 
 ###############################################################################
@@ -154,13 +212,13 @@ class Voter:
             for r in discarded:
                 held = ', '.join(r['received']) or 'none'
                 r.update(decided=True, state='discarded',
-                         reason=f'node failure: {node}; discarded hash sets ({held})')
+                         reason=f'node failure: {node}; discarded task sets ({held})')
                 self._event(r, 'discarded', r['reason'])
             self.requests = {}
             log(f'node failure of {node}: suspended, discarded {len(discarded)} '
                 f'undecided request(s), state cleared; waiting for ready from {node}')
-            held = (f'discarded the hash sets of {len(discarded)} request(s)' if discarded
-                    else 'no hash sets held')
+            held = (f'discarded the task sets of {len(discarded)} request(s)' if discarded
+                    else 'no task sets held')
             self.activity('suspended', f'suspended after the node failure of {node}: {held}; '
                           f'waiting for its ready message', failed=sorted(self.failed))
 
@@ -186,16 +244,17 @@ class Voter:
             r = self.requests[request_id] = {
                 'request_id': request_id, 'scenario': scenario, 'source': source,
                 'state': 'waiting', 'expected': EXPECTED, 'received': [],
-                'hash_sets': {}, 'plan_found': {}, 'started': time.time(),
-                'deadline': time.monotonic() + (DEMO['vote_timeout'] if demo() else TIMEOUT), 'decided': False,
-                'tasks': [], 'confirmed_plan': [], 'reason': None,
+                'task_sets': {}, 'plan_found': {}, 'started': time.time(),
+                'decided': False, 'tasks': [], 'final_plan': [], 'reason': None,
                 'history': [],
             }
             while len(self.requests) > MAX_REQUESTS:
                 self.requests.pop(next(iter(self.requests)))
-            self._event(r, 'waiting', f'waiting for hash sets from {", ".join(EXPECTED)}')
+            self._event(r, 'waiting', f'waiting for task sets from {", ".join(EXPECTED)}')
         if scenario and not r['scenario']:
             r['scenario'] = scenario
+        if source and not r['source']:
+            r['source'] = source
         return r
 
     def input_task(self, task):
@@ -208,40 +267,27 @@ class Voter:
     def plan_result(self, result):
         with self.lock:
             if self.suspended:
-                log(f'{result["request_id"]}: hash set from {result["worker_id"]} '
+                log(f'{result["request_id"]}: task set from {result["worker_id"]} '
                     f'ignored (suspended)')
                 return
             r = self._record(result['request_id'], result.get('scenario'), result.get('source'))
             w = result['worker_id']
             if r['decided']:
-                log(f'{r["request_id"]}: late hash set from {w} ignored ({r["state"]})')
+                log(f'{r["request_id"]}: late task set from {w} ignored ({r["state"]})')
                 return
             if w not in EXPECTED or w in r['received']:
                 return
             r['received'].append(w)
-            r['hash_sets'][w] = result['hashes']
+            r['task_sets'][w] = result['tasks']
             r['plan_found'][w] = result['success']
             r['state'] = 'receiving'
-            self._event(r, 'received', f'hash set from {w} '
-                        f'({len(result["hashes"])} tasks), {len(r["received"])}/{len(EXPECTED)}')
-            if len(r['received']) == len(EXPECTED):
+            self._event(r, 'received', f'task set from {w} '
+                        f'({len(result["tasks"])} tasks), {len(r["received"])}/{len(EXPECTED)}')
+            if len(r['received']) == len(EXPECTED):       # sync2: all task sets available
                 self._decide(r)
 
-    def check_timeouts(self):
-        now = time.monotonic()
-        with self.lock:
-            if self.suspended:
-                return
-            for r in self.requests.values():
-                if not r['decided'] and not r.get('checking') and now >= r['deadline']:
-                    missing = [w for w in EXPECTED if w not in r['received']]
-                    r['decided'] = True
-                    r['state'] = 'incomplete'
-                    r['reason'] = f'no hash set from {", ".join(missing)} within {TIMEOUT:g}s'
-                    self._event(r, 'incomplete', r['reason'])
-
     def _decide(self, r):
-        verdict, tasks, plan = match(r['hash_sets'], r['plan_found'], EXPECTED)
+        verdict, tasks, plan = vote(r['task_sets'], r['plan_found'], EXPECTED)
         if demo() and tasks:
             r['checking'] = True
             r['state'] = 'checking'
@@ -260,9 +306,9 @@ class Voter:
                 if gen != self.generation or r['decided']:
                     return                 # discarded by a node failure meanwhile
                 r['tasks'] = tasks[:k]
-                label = '(end of plan)' if t['end'] else t['task_id']
-                self._event(r, 'checking', f'{label}: ' + (
-                    f'match {len(t["agree"])}/{n}' if t['ok'] else 'NO MAJORITY'))
+                lbl = '(end of plan)' if t['end'] else f'{t["task_id"]} {t["name"] or ""}'.rstrip()
+                self._event(r, 'checking', f'{lbl}: ' + (
+                    f'verified, {len(t["agree"])}/{n} agree' if t['ok'] else 'NOT VERIFIED'))
         with self.lock:
             if gen != self.generation or r['decided']:
                 return
@@ -270,37 +316,41 @@ class Voter:
             self._finalize(r, verdict, tasks, plan)
 
     def _finalize(self, r, verdict, tasks, plan):
-        r.update(decided=True, state=verdict, tasks=tasks, confirmed_plan=plan)
-        dissent = sorted({w for t in tasks for w in t['dissent']})
+        r.update(decided=True, state=verdict, tasks=tasks, final_plan=plan)
+        dissent = [w for w in EXPECTED if any(w in t['dissent'] for t in tasks)]
         if verdict == 'confirmed':
-            where = {w: ', '.join(t['task_id'] for t in tasks if w in t['dissent']) for w in dissent}
-            r['reason'] = (f'all {len(tasks)} tasks matched' +
-                           (f'; outvoted: {", ".join(f"{w} ({where[w]})" for w in dissent)}'
+            r['reason'] = (f'all {len(tasks)} tasks verified' +
+                           (f'; outvoted: ' + '; '.join(
+                               f'{w} ({", ".join(outvoted(tasks, w))})' for w in dissent)
                             if dissent else ' unanimously'))
         elif verdict == 'rejected':
-            bad = [t['task_id'] for t in tasks if not t['ok']]
+            bad = []
+            for t in tasks:
+                if t['ok']:
+                    continue
+                lps = [lp['name'] for lp in t['locals'] if not lp['ok']]
+                bad.append(f'{t["task_id"]}' + (f' ({", ".join(lps)})' if lps else ''))
             r['reason'] = (f'no majority for {", ".join(bad)}' if bad
                            else 'workers disagree on whether a plan exists')
         else:
             r['reason'] = 'workers agree that no plan exists'
         self._event(r, verdict, r['reason'])
-        if verdict == 'confirmed':     # the only message back to the workers
-            self.client.publish(TOPIC_VOTER_CONFIRMED, json.dumps({
+        if verdict == 'confirmed':     # the final plan, to the dispatcher only
+            self.client.publish(TOPIC_FINAL_PLAN, json.dumps({
                 'request_id': r['request_id'], 'scenario': r['scenario'],
-                'confirmed_plan': plan, 'ts': time.time()}), qos=1)
-            log(f'{r["request_id"]}: confirmation sent to workers: execution may start')
+                'source': r['source'], 'plan': plan, 'ts': time.time()}), qos=1)
+            log(f'{r["request_id"]}: final task plan ({len(plan)} tasks) sent to the dispatcher')
 
     def _event(self, r, event, message):
         r['history'].append({'event': event, 'message': message, 'ts': time.time()})
         log(f'{r["request_id"]}: {event}: {message}')
-        msg = {k: v for k, v in r.items() if k not in ('hash_sets', 'deadline')}
+        msg = {k: v for k, v in r.items() if k != 'task_sets'}
         msg['event'] = event
         self.client.publish(TOPIC_VOTER_EVENTS, json.dumps(msg), qos=1)
         if event != 'discarded':       # reported once by node_failure
             text = {'checking': f'comparing: {message}',
-                    'confirmed': f'confirmed: {message}; workers notified',
+                    'confirmed': f'verified: {message}; final plan sent to the dispatcher',
                     'rejected': f'rejected: {message}',
-                    'incomplete': f'incomplete: {message}',
                     'no_plan': message}.get(event, message)
             self.activity(event, text, request_id=r['request_id'])
 
@@ -316,8 +366,7 @@ def main():
         if reason_code.is_failure:
             log(f'connect failed: {reason_code}')
             return
-        log(f'connected to {MQTT_HOST}:{MQTT_PORT}; expecting {", ".join(EXPECTED)}, '
-            f'timeout {TIMEOUT:g}s')
+        log(f'connected to {MQTT_HOST}:{MQTT_PORT}; expecting {", ".join(EXPECTED)}')
         c.subscribe([(TOPIC_INPUT_TASK, 1), (TOPIC_PLAN_RESULT, 1), (TOPIC_NODE_FAILURE, 1),
                      (TOPIC_SYSTEM_READY, 1), (TOPIC_RESET, 1),
                      (TOPIC_CONFIG, 1)])
@@ -354,8 +403,7 @@ def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    while not stop.wait(0.1):
-        voter.check_timeouts()
+    stop.wait()
 
     log('shutting down')
     if client.is_connected():

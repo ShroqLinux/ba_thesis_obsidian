@@ -15,6 +15,14 @@ with GTPyhop. Mirrors fig:htn-sead in the thesis:
         check-result                           (primitive)
         return-to-base                         (primitive)
 
+Global and local state (thesis: fig:worker-data): the state of a scenario
+is the global state, distributed by the dispatcher and identical at every
+worker. The drone's current conditions (position, heading, airspeed) are
+local state: each worker reads them from its own sensors (sensors.py) and
+adds them to its copy of the state before planning. Local state only fills
+in the local parameters of fly_to_area; no precondition reads it, so the
+choice of methods and tasks depends on the global state alone.
+
 Run:  python3 sead_htn.py
 """
 
@@ -23,7 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'GTPyhop'))
 import gtpyhop
-from task_hash import hash_plan
+from params import task_set, fmt
 
 domain_name = 'sead'
 gtpyhop.Domain(domain_name)
@@ -45,6 +53,10 @@ gtpyhop.Domain(domain_name)
 # the domain forbids e.g. radar_emitting and radar_silent being true together.
 # radar_area[r] (static, area where the radar is suspected) is no fact of the
 # table: it is only read by m0 to fill in the area argument of fly_to_area.
+#
+# Local state (added by each worker from its own sensors, see sensors.py):
+#   position[d]  [x, y] in m      heading[d]  deg      airspeed[d]  kn
+# Only read by m0 to fill in the local parameters of fly_to_area.
 
 def initial_state(name, radar_emitting, drone_ready=True):
     """uav1 at its base, radar1 in area_a, emitting or silent."""
@@ -81,7 +93,9 @@ def scenario_state(name, drones, radars):
 #
 # Each returns the updated state if its precondition holds, otherwise None.
 
-def fly_to_area(state, d, area):
+def fly_to_area(state, d, area, position, heading, airspeed):
+    # position, heading, airspeed: local parameters (the drone's current
+    # conditions from the worker's own sensors); no effect on the state
     if state.at_base[d]:
         state.at_area[d] = True
         state.at_base[d] = False
@@ -136,7 +150,9 @@ def m0_standard_sead(state, d, r):
     """pre: drone ready"""
     if state.drone_ready[d]:
         area = state.radar_area[r]
-        return [('fly_to_area', d, area),
+        # local parameters: the drone's current conditions (local state)
+        return [('fly_to_area', d, area, state.position[d], state.heading[d],
+                 state.airspeed[d]),
                 ('find_radar', d, r),
                 ('suppress_radar', d, r),
                 ('check_result', d, r),
@@ -200,37 +216,34 @@ def _contradictory_state():
     return s
 
 
-# Each scenario: initial state, optional mission (default MISSION) and
-# optional world events during execution.
-# An event {'after_step': i, 'set': (var, key, value)} changes the real world
-# after plan step i has been executed (the planner does not know about it).
+# Each scenario: initial (global) state, optional mission (default MISSION)
+# and optional true conditions of the drones (default CONDITIONS), which the
+# workers' sensors measure (local state).
+
+# True conditions of each drone: position [x, y] in m, heading in deg,
+# airspeed in kn. uav2 heads almost due north, so its heading readings
+# straddle 0/360 deg.
+CONDITIONS = {
+    'uav1': {'position': [1204.0, 853.0], 'heading': 74.0, 'airspeed': 96.0},
+    'uav2': {'position': [1180.0, 871.0], 'heading': 359.8, 'airspeed': 92.0},
+}
+
 SCENARIOS = {
     'emitting': {
         'title': 'Radar emitting',
         'description': 'Radar is active; expect m1 (passive search).',
         'state': lambda: initial_state('s_emitting', radar_emitting=True),
-        'events': [],
     },
     'silent': {
         'title': 'Radar silent',
         'description': 'Radar is off; expect m2 (decoy search).',
         'state': lambda: initial_state('s_silent', radar_emitting=False),
-        'events': [],
     },
     'not_ready': {
         'title': 'Drone not ready',
         'description': 'm0 precondition fails; no plan exists.',
         'state': lambda: initial_state('s_not_ready', radar_emitting=True,
                                        drone_ready=False),
-        'events': [],
-    },
-    'shutdown': {
-        'title': 'Radar shuts off on arrival',
-        'description': 'Planned with m1, but the radar goes silent after '
-                       'fly_to_area, so listen_passively fails during execution.',
-        'state': lambda: initial_state('s_shutdown', radar_emitting=True),
-        'events': [{'after_step': 0, 'set': ('radar_emitting', 'radar1', False)},
-                   {'after_step': 0, 'set': ('radar_silent', 'radar1', True)}],
     },
     'area_b': {
         'title': 'Silent radar in area B',
@@ -238,7 +251,6 @@ SCENARIOS = {
                        'different parameters than "Radar silent".',
         'state': lambda: scenario_state('s_area_b', {'uav1': True},
                                         {'radar1': ('area_b', False)}),
-        'events': [],
     },
     'backup_drone': {
         'title': 'Backup drone',
@@ -248,7 +260,6 @@ SCENARIOS = {
                                         {'uav1': False, 'uav2': True},
                                         {'radar1': ('area_a', True)}),
         'mission': [('suppress_enemy_radar', 'uav2', 'radar1')],
-        'events': [],
     },
     'second_radar': {
         'title': 'Second radar site',
@@ -256,7 +267,6 @@ SCENARIOS = {
                        'area_c, which is silent, m2.',
         'state': lambda: _second_radar_state(),
         'mission': [('suppress_enemy_radar', 'uav1', 'radar2')],
-        'events': [],
     },
     'corrupted': {
         'title': 'Corrupted sensor data',
@@ -264,7 +274,6 @@ SCENARIOS = {
                        'without ever being located. The HTN does not check '
                        'consistency.',
         'state': lambda: _corrupted_state(),
-        'events': [],
     },
     'duplicated_mission': {
         'title': 'Duplicated mission task',
@@ -273,20 +282,35 @@ SCENARIOS = {
                        'fly_to_area is not in the rule set.',
         'state': lambda: initial_state('s_duplicated', radar_emitting=True),
         'mission': MISSION + MISSION,
-        'events': [],
     },
     'contradictory': {
         'title': 'Contradictory initial state',
         'description': 'Faulty sensors: radar1 reported as emitting and as silent '
                        'at the same time: m1 and m2 both apply, m1 is selected.',
         'state': lambda: _contradictory_state(),
-        'events': [],
     },
 }
 
 
 def mission_of(sc):
     return sc.get('mission', MISSION)
+
+
+def true_conditions(key):
+    """True conditions of the drones in scenario `key` (measured by the
+    workers' sensors): {drone: {'position', 'heading', 'airspeed'}}."""
+    sc = SCENARIOS.get(key, {})
+    drones = sc['state']().drone_ready if 'state' in sc else CONDITIONS
+    return {d: dict(sc.get('conditions', {}).get(d, CONDITIONS[d])) for d in drones}
+
+
+def with_local_state(state, local):
+    """Copy of `state` (global) with the local state {var: {drone: value}}
+    added, as a worker plans on it."""
+    s = state.copy()
+    for var, values in local.items():
+        setattr(s, var, dict(values))
+    return s
 
 
 def main():
@@ -297,9 +321,13 @@ def main():
         print('=' * 72)
         print(f"Scenario '{key}': {sc['title']} -- {sc['description']}")
         print('=' * 72)
-        plan = gtpyhop.find_plan(sc['state'](), mission_of(sc))
-        for th in hash_plan(plan):
-            print(f'    {th.task_id}  {th.hash[:16]}  {th.name}{th.params}')
+        import sensors
+        state = with_local_state(sc['state'](), sensors.read(key))
+        plan = gtpyhop.find_plan(state, mission_of(sc))
+        for t in task_set(plan):
+            args = ', '.join(('~' if p['scope'] == 'local' else '') + fmt(p['name'], p['value'])
+                             for p in t['params'])
+            print(f'    {t["task_id"]}  {t["name"]}({args})')
 
 
 if __name__ == '__main__':

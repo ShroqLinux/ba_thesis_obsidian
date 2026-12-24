@@ -4,12 +4,14 @@ Minimal local web UI for the SEAD HTN (sead_htn.py).
     python3 web/server.py          # then open http://127.0.0.1:8000
                                    # (system diagram: http://127.0.0.1:8001)
 
-The HTN tree, plan and execution live-track one worker (TRACK_WORKER,
-default worker-1): its plans (plan_result) and its step-by-step simulated
-execution (sead/workers/<id>/execution) are pushed to the browser over
+The HTN tree and task set live-track one worker (TRACK_WORKER, default
+worker-1): its plans (plan_result) are pushed to the browser over
 /api/live, whether the input task came from the dispatcher or from a
-scenario run in the UI. Without MQTT (MQTT_HOST unset or paho missing) the
-web server plans and executes locally instead.
+scenario run in the UI, together with the voter's comparison, the
+dispatcher's rule check and the final task plan published to the actuators
+(actuators/task_plan; the actuators themselves are a black box and not
+simulated). Without MQTT (MQTT_HOST unset or paho missing) the web server
+plans locally instead (no voter, no dispatcher).
 
 Everything the UI shows (UIState) is derived only from the MQTT messages the
 server receives. The status of each component in the diagram is what the
@@ -18,8 +20,8 @@ web server does not describe the components' activity itself. Every message is a
 scenario run, dispatcher run and test case start sets a marker in it; a
 recording runs from its marker to the next one (a test case started during
 a run stays part of that run). The replay pages rebuild the UI state at the end of each stage of a cycle
-(input task sent, planning finished, voter verdict, plans handed to the
-dispatcher, rule check finished; see Stager), stepping in both directions.
+(input task sent, planning finished, voter verdict, rule check finished;
+see Stager), stepping in both directions.
 A test case recording instead stops at every step of the test case, from its
 start until the system is back to normal (see TestStager). Replay only: the
 live system is never paused or changed by it.
@@ -46,7 +48,8 @@ Endpoints:
     POST /api/test_case           {"case": KEY} -> start a test case (test_cases.py),
                                   {"case": KEY, "action": "end"} -> end it (clear its fault)
     GET  /api/live                Server-Sent Events: the tracked worker's
-                                  plans ("plan") and execution steps ("exec")
+                                  plans ("plan"), voter ("vote"), rule check
+                                  ("rule") and published plans ("published")
     GET  /api/replay/state[?since=VERSION]
                                   replay cursor + recordings, and the UI state at
                                   the cursor (workers, view, system)
@@ -73,11 +76,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import sead_htn                      # noqa: E402  (registers the domain)
+import sensors                       # noqa: E402
 from sead_htn import gtpyhop         # noqa: E402
-from planner import plan_request, execute_plan                 # noqa: E402
+from planner import plan_request     # noqa: E402
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
-                      TOPIC_EXECUTION, TOPIC_VOTER_EVENTS, TOPIC_VOTER_ONLINE,
-                      TOPIC_VOTER_CONFIRMED,
+                      TOPIC_VOTER_EVENTS, TOPIC_VOTER_ONLINE,
+                      TOPIC_FINAL_PLAN, TOPIC_ACTUATORS,
                       TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG,
                       DEMO, apply_config, TOPIC_RULE_CHECK, TOPIC_RULES,
                       make_input_task, state_to_dict, TOPIC_TEST, TOPIC_MONITOR_STATUS,
@@ -91,7 +95,6 @@ except ImportError:                  # MQTT is optional when run locally
 
 gtpyhop.verbose = 0
 TRACK_WORKER = os.environ.get('TRACK_WORKER', 'worker-1')
-LOCAL_STEP_DELAY = float(os.environ.get('EXEC_STEP_DELAY', '1.0'))  # offline mode
 SYSTEM_PORT = int(os.environ.get('SYSTEM_PORT', '8001'))          # diagram page port
 # port the browser uses for the diagram (differs from SYSTEM_PORT behind Docker port mapping)
 SYSTEM_PUBLIC_PORT = int(os.environ.get('SYSTEM_PUBLIC_PORT', str(SYSTEM_PORT)))
@@ -106,7 +109,7 @@ SUBSCRIBERS = set()          # one queue per open /api/live stream
 LOCK = threading.RLock()     # guards LIVE, the journal and the markers
 MAX_ENTRIES = 200            # per-request history kept in a UIState
 
-_IDLE = {'dispatcher': None, 'monitor': None, 'voter': None, 'actor': 'idle: no plan to execute'}
+_IDLE = {'dispatcher': None, 'monitor': None, 'voter': None, 'actor': 'no task plan received yet'}
 
 # diagram colour of a component's activity state (sead/activity/<node>, see
 # protocol.Activity); any other state is shown as 'info'
@@ -114,14 +117,14 @@ ACTIVITY_LEVELS = {
     # all components
     'idle': 'idle', 'starting': 'info', 'suspended': 'warn', 'restarting': 'fail',
     # workers
-    'executed': 'ok', 'execution_failed': 'fail', 'aborted': 'warn', 'hung': 'fail',
-    'start_failed': 'fail',
+    'sent': 'ok', 'hung': 'fail', 'start_failed': 'fail',
     # voter
-    'confirmed': 'ok', 'no_plan': 'ok', 'rejected': 'fail', 'incomplete': 'fail',
+    'confirmed': 'ok', 'no_plan': 'ok', 'rejected': 'fail',
     # monitor
     'watching': 'ok', 'recovered': 'ok', 'timeout': 'fail',
     # dispatcher (run states and rule check)
     'finished': 'ok', 'stopped': 'idle', 'passed': 'ok', 'failed': 'fail',
+    'discarded': 'warn',
 }
 
 
@@ -152,7 +155,7 @@ class UIState:
         self.requests = {}               # request_id -> input_task message
         self.tracked = {}                # request_id -> plan_result of the tracked worker
         self.latest = None               # request_id of the tracked worker's latest result
-        self.execs = {}                  # request_id -> tracked worker's execution events
+        self.published = {}              # request_id -> plan published to the actuators
         self.votes = {}                  # request_id -> latest voter state
         self.voter_online = None
         self.rulechecks = {}             # request_id -> latest dispatcher rule-check state
@@ -167,7 +170,7 @@ class UIState:
         self.offline = {}                # component -> time its offline status arrived
         self.flows = {}
 
-    PER_REQUEST = ('results', 'requests', 'tracked', 'execs', 'votes', 'rulechecks')
+    PER_REQUEST = ('results', 'requests', 'tracked', 'published', 'votes', 'rulechecks')
 
     def clone(self, keep=20):
         """Independent copy (for a replay base) with the per-request history
@@ -220,10 +223,6 @@ class UIState:
             self._put(self.tracked, result['request_id'], result)
             self.latest = result['request_id']
             self._emit('plan', self.view(result['request_id']))
-
-    def store_exec(self, ev):
-        self._put(self.execs, ev['request_id'], self.execs.get(ev['request_id'], []) + [ev])
-        self._emit('exec', ev)
 
     # --- one MQTT message --------------------------------------------------------
 
@@ -278,6 +277,9 @@ class UIState:
             self._put(self.requests, data['request_id'], data)
         elif topic == TOPIC_PLAN_RESULT:
             self.store_result(data)
+        elif topic == TOPIC_ACTUATORS:
+            self._put(self.published, data['request_id'], data)
+            self._emit('published', data)
         elif topic.startswith('sead/'):
             parts = topic.split('/')
             if parts[1] == 'monitor':          # sead/monitor/worker_recovered
@@ -290,10 +292,6 @@ class UIState:
                                       f'({data.get("reason")})')
                 return
             _, _, wid, kind = parts
-            if kind == 'execution':
-                if wid in (TRACK_WORKER, 'local'):
-                    self.store_exec(data)
-                return
             w = self._worker(wid)
             if kind == 'status':
                 w['status'] = data
@@ -325,8 +323,8 @@ class UIState:
         """The diagram: each component's status is its own activity report
         (sead/activity/<node>, see protocol.Activity); whether it is online
         comes from its online/offline topic (last will). The actor nodes are
-        simulated by the tracked worker: their status is its execution
-        steps. The arrows flash on the protocol messages."""
+        a black box: their status is the last task plan published to them.
+        The arrows flash on the protocol messages."""
         comp, flow = self.comp, self.flow
         parts = topic.split('/')
         if parts[:2] == ['sead', 'activity'] and isinstance(data, dict):
@@ -337,10 +335,13 @@ class UIState:
                                     'state': data.get('state'), 'ts': data.get('ts') or self.now}
         elif topic == TOPIC_INPUT_TASK:
             flow('input')
-        elif topic in (TOPIC_PLAN_RESULT, 'worker_plan'):
+        elif topic == TOPIC_PLAN_RESULT:
             flow('plan')
-        elif topic == 'dispatcher/confirmed':
+        elif topic == TOPIC_ACTUATORS:
             flow('actor')
+            plan = data['plan']
+            comp('actor', f'received task plan {data["request_id"]}: {len(plan)} tasks '
+                          f'({" → ".join(t[0] for t in plan)})', 'ok')
         elif topic == TOPIC_NODE_FAILURE:
             flow('monitor', 'failure')
         elif len(parts) == 4 and parts[3] == 'heartbeat':
@@ -353,22 +354,6 @@ class UIState:
             self._online('monitor', data)
         elif topic == 'dispatcher/status' and isinstance(data, dict):
             self._online('dispatcher', 'offline' if data.get('state') == 'offline' else 'online')
-        elif parts[-1] == 'execution' and parts[2] in (TRACK_WORKER, 'local'):
-            ev = data.get('event')
-            if ev == 'running':
-                a = data['action']
-                comp('actor', f'executing T{data["step"]:02d} {a[0]}({", ".join(map(str, a[1:]))})')
-            elif ev == 'failed':
-                comp('actor', f'step T{data["step"]:02d} failed: preconditions do not hold', 'fail')
-            elif ev == 'world':
-                c = data['change']
-                comp('actor', f'world changed: {c[0]}[{c[1]}] = {c[2]}', 'warn')
-            elif ev == 'end':
-                st = data.get('status')
-                comp('actor', {'success': 'plan executed',
-                               'aborted': f'aborted: {data.get("reason")}',
-                               'no_plan': 'nothing to execute'}.get(st, f'execution {st}'),
-                     'ok' if st == 'success' else 'warn' if st == 'aborted' else 'fail')
 
     def _online(self, node, status):
         """online/offline of a component (offline: its last will)."""
@@ -390,7 +375,8 @@ class UIState:
 
     def view(self, request_id):
         """Everything the UI shows for one request: the input (scenario, initial
-        state) and the tracked worker's answer (plan, hashes, tree)."""
+        state) and the tracked worker's answer (task set, sensor readings,
+        tree), the voter's comparison, the rule check and the published plan."""
         result = self.tracked.get(request_id)
         if result is None:
             return None
@@ -409,15 +395,15 @@ class UIState:
             'title': sc.get('title', scenario),
             'mission': (task or {}).get('mission', []),
             'state': (task or {}).get('state', {}),
-            'events': sc.get('events', []),
             'success': result['success'],
             'plan': result['plan'],
-            'hashes': result['hashes'],
+            'tasks': result['tasks'],
+            'local_state': result.get('local_state', {}),
             'tree': result['tree'],
             'planning_ms': result.get('planning_ms'),
-            'execution': list(self.execs.get(request_id, [])),
             'vote': self.votes.get(request_id),
             'rule_check': self.rulechecks.get(request_id),
+            'published': self.published.get(request_id),
         }
 
     def workers_list(self, now):
@@ -546,18 +532,16 @@ def describe(topic, payload):
             who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
             return f'{who} → workers: input task {d["scenario"]} ({d["request_id"]})'
         if topic == TOPIC_PLAN_RESULT:
-            return (f'{d["worker_id"]} → voter: hash set, {len(d["plan"])} tasks'
+            return (f'{d["worker_id"]} → voter: task set, {len(d["tasks"])} tasks'
                     if d['success'] else f'{d["worker_id"]} → voter: no plan found')
         if topic == TOPIC_VOTER_EVENTS:
             return f'voter: {d["event"]}: {d["history"][-1]["message"]}'
-        if topic == TOPIC_VOTER_CONFIRMED:
-            return f'voter → workers: plan confirmed ({d["request_id"]})'
-        if topic == 'worker_plan':
-            return f'{d["worker_id"]} → dispatcher: voter-confirmed plan for the rule check'
+        if topic == TOPIC_FINAL_PLAN:
+            return f'voter → dispatcher: final task plan, {len(d["plan"])} tasks ({d["request_id"]})'
         if topic == TOPIC_RULE_CHECK:
             return f'dispatcher rule check: {d["event"]}: {d["history"][-1]["message"]}'
-        if topic == 'dispatcher/confirmed':
-            return f'dispatcher → workers: rules passed, execute ({d["request_id"]})'
+        if topic == TOPIC_ACTUATORS:
+            return f'dispatcher → actuators: task plan, {len(d["plan"])} tasks ({d["request_id"]})'
         if topic == 'dispatcher/status':
             return f'dispatcher: {d.get("state")}: {d.get("message", "")}'
         if topic == TOPIC_NODE_FAILURE:
@@ -581,11 +565,6 @@ def describe(topic, payload):
             return f'web UI → dispatcher: {d}'
         if parts[:2] == ['sead', 'monitor']:
             return f'monitor: {d["worker_id"]} {parts[2].replace("worker_", "")}'
-        if len(parts) == 4 and parts[3] == 'execution':
-            ev = d['event']
-            extra = (f' T{d["step"]:02d} {d["action"][0]}' if 'action' in d else
-                     f' {d["status"]}' if ev == 'end' else '')
-            return f'{parts[2]} execution: {ev}{extra}'
         if len(parts) == 4 and parts[3] == 'status':
             return f'{parts[2]}: {d}'
         if len(parts) == 4 and parts[3] == 'fault':
@@ -601,26 +580,27 @@ def describe(topic, payload):
 ###############################################################################
 # Replay: one shared cursor (both replay pages show the same step)
 
-FINAL_VOTES = ('confirmed', 'rejected', 'incomplete', 'no_plan', 'discarded')
+FINAL_VOTES = ('confirmed', 'rejected', 'no_plan', 'discarded')
 FINAL_RULES = ('passed', 'failed', 'discarded')
-STAGE_TOPICS = (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS, 'worker_plan',
+STAGE_TOPICS = (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_VOTER_EVENTS,
                 TOPIC_RULE_CHECK, TOPIC_NODE_FAILURE, TOPIC_SYSTEM_READY)
 
 
 class Stager:
     """Finds the replay stops of a recording: the end of each stage of a
     cycle, plus node failure and system ready in between.
-        1/5  dispatcher (or web UI) has sent the input task to the workers
-        2/5  all workers have finished planning (hash sets published)
-        3/5  voter has finished the comparison (final verdict)
-        4/5  all workers have sent the confirmed plan to the dispatcher
-        5/5  dispatcher has finished the rule check (before the next cycle)
+        1/4  dispatcher (or web UI) has sent the input task to the workers
+        2/4  all workers have finished planning (task sets published)
+        3/4  voter has finished the comparison (final verdict; if verified,
+             the final task plan is sent to the dispatcher)
+        4/4  dispatcher has finished the rule check (plan forwarded to the
+             actuators or discarded; before the next cycle)
     Scans the journal incrementally; stops: [(journal index, label)]."""
 
     def __init__(self, start):
         self.pos = start                 # next absolute journal index to scan
         self.stops = []
-        self.plans, self.handed, self.done = {}, {}, set()
+        self.plans, self.done = {}, set()
 
     def scan(self):
         n = len(DIAGRAM_WORKERS)
@@ -636,24 +616,20 @@ class Stager:
             label = None
             if topic == TOPIC_INPUT_TASK:
                 who = 'dispatcher' if d.get('source') == 'dispatcher' else 'web UI'
-                label = f'1/5 {who} sent the input task to the workers: {d.get("title")} ({rid})'
+                label = f'1/4 {who} sent the input task to the workers: {d.get("title")} ({rid})'
             elif topic == TOPIC_PLAN_RESULT:
                 self.plans[rid] = self.plans.get(rid, 0) + 1
                 if self.plans[rid] == n:
-                    label = f'2/5 plan calculation finished: all {n} workers sent their hash sets ({rid})'
+                    label = f'2/4 plan calculation finished: all {n} workers sent their task sets ({rid})'
             elif topic == TOPIC_VOTER_EVENTS:
                 if d.get('state') in FINAL_VOTES and (rid, 'vote') not in self.done:
                     self.done.add((rid, 'vote'))
-                    label = (f'3/5 voter finished the comparison: {d["state"]}'
+                    label = (f'3/4 voter finished the comparison: {d["state"]}'
                              + (f' ({d["reason"]})' if d.get('reason') else ''))
-            elif topic == 'worker_plan':
-                self.handed[rid] = self.handed.get(rid, 0) + 1
-                if self.handed[rid] == n:
-                    label = f'4/5 all {n} workers sent the confirmed plan to the dispatcher ({rid})'
             elif topic == TOPIC_RULE_CHECK:
                 if d.get('state') in FINAL_RULES and (rid, 'rules') not in self.done:
                     self.done.add((rid, 'rules'))
-                    label = (f'5/5 rule check finished: {d["state"]}: '
+                    label = (f'4/4 rule check finished: {d["state"]}: '
                              f'{d["history"][-1]["message"]} (end of the cycle)')
             elif topic == TOPIC_NODE_FAILURE:
                 label = f'node failure: {d.get("node")} ({d.get("reason")}): system suspended'
@@ -846,24 +822,12 @@ REPLAY = Replay()
 # MQTT
 
 def run_locally(task):
-    """Offline mode (no MQTT): plan and execute in this process; the results
-    go through ingest() like MQTT messages, so they can be replayed too."""
+    """Offline mode (no MQTT): plan in this process with one sensor reading;
+    the result goes through ingest() like an MQTT message, so it can be
+    replayed too. There is no voter or dispatcher in this mode."""
     ingest(TOPIC_INPUT_TASK, json.dumps(task))
-    ingest(TOPIC_PLAN_RESULT, json.dumps(plan_request(task, 'local')))
-    result = LIVE.tracked[task['request_id']]
-
-    def emit(event, **fields):
-        ingest('sead/workers/local/execution',
-               json.dumps(dict(request_id=task['request_id'], worker_id='local',
-                               event=event, ts=time.time(), **fields)))
-    LOCAL_EXEC['cancel'].set()
-    cancel = LOCAL_EXEC['cancel'] = threading.Event()
-    threading.Thread(target=execute_plan, daemon=True,
-                     args=(task, [tuple(a) for a in result['plan']],
-                           LOCAL_STEP_DELAY, emit, cancel)).start()
-
-
-LOCAL_EXEC = {'cancel': threading.Event()}
+    ingest(TOPIC_PLAN_RESULT, json.dumps(
+        plan_request(task, 'local', sensors.read(task['scenario']))))
 
 
 SUBSCRIPTIONS = [('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
@@ -872,12 +836,10 @@ SUBSCRIPTIONS = [('sead/workers/+/heartbeat', 0), ('sead/workers/+/status', 1),
                  (TOPIC_TEST, 1), ('dispatcher/control', 1),
                  ('sead/monitor/+', 1), ('dispatcher/status', 1),
                  (TOPIC_PLAN_RESULT, 1), (TOPIC_INPUT_TASK, 1),
-                 (TOPIC_EXECUTION, 1), (TOPIC_VOTER_EVENTS, 1),
-                 (TOPIC_VOTER_ONLINE, 1), (TOPIC_VOTER_CONFIRMED, 1),
+                 (TOPIC_VOTER_EVENTS, 1), (TOPIC_VOTER_ONLINE, 1), (TOPIC_FINAL_PLAN, 1),
                  (TOPIC_NODE_FAILURE, 1),
                  (TOPIC_SYSTEM_READY, 1), (TOPIC_CONFIG, 1), (TOPIC_RULE_CHECK, 1),
-                 ('worker_plan', 1), ('dispatcher/confirmed', 1),
-                 (TOPIC_RULES, 1)]
+                 (TOPIC_ACTUATORS, 1), (TOPIC_RULES, 1)]
 
 
 def reset_system():
@@ -987,8 +949,7 @@ class Handler(BaseHTTPRequestHandler):
                     'scenarios': [{'key': k, 'title': s['title'],
                                    'description': s['description'],
                                    'mission': [list(t) for t in sead_htn.mission_of(s)],
-                                   'state': state_to_dict(s['state']()),
-                                   'events': s['events']}
+                                   'state': state_to_dict(s['state']())}
                                   for k, s in sead_htn.SCENARIOS.items()]})
             elif url.path == '/api/view':
                 with LOCK:
@@ -1105,9 +1066,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _live(self):
         """Server-Sent Events stream of the tracked worker's activity. Starts
-        with "hello" (tracked worker + its latest request incl. execution so
-        far), then "plan" for every new plan and "exec" for every execution
-        step."""
+        with "hello" (tracked worker + its latest request), then "plan" for
+        every new plan, "vote", "rule" and "published" as the cycle goes on."""
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Cache-Control', 'no-cache')
