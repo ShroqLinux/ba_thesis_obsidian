@@ -1039,8 +1039,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({'error': f'{case.title} is not running'}, 409)
                 commands = case.end_commands()
             elif action == 'start':
-                if case.worker not in LIVE.workers:
-                    return self._json({'error': f'target {case.worker} not seen yet'}, 409)
+                missing = [w for w in case.workers if w not in LIVE.workers]
+                if missing:
+                    return self._json({'error': f'target {", ".join(missing)} not seen yet'}, 409)
                 if LIVE.tests_snapshot([])['busy']:
                     return self._json({'error': 'a test case is still running'}, 409)
                 disp = LIVE.dispatcher if isinstance(LIVE.dispatcher, dict) else {}

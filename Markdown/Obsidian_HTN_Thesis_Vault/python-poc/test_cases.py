@@ -27,8 +27,8 @@ TEST_CASES at the bottom.
 
 import os
 
-from protocol import (topic_fault, TOPIC_TEST, TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,
-                      TOPIC_VOTER_EVENTS, TOPIC_MONITOR_RESTART, TOPIC_DISPATCHER_CONTROL)
+from protocol import (topic_fault, TOPIC_TEST, TOPIC_VOTER_EVENTS, TOPIC_MONITOR_RESTART,
+                      TOPIC_DISPATCHER_CONTROL, DEMO, demo)
 
 MONITOR_TIMEOUT = float(os.environ.get('MONITOR_TIMEOUT', '5.0'))
 FINAL_VOTES = ('confirmed', 'rejected', 'incomplete', 'no_plan', 'discarded')
@@ -53,6 +53,11 @@ class TestCase:
 
     def __init__(self, worker):
         self.worker = worker
+
+    @property
+    def workers(self):
+        """The workers the test case injects faults into (all must be alive)."""
+        return [self.worker]
 
     # --- what to publish -------------------------------------------------------
 
@@ -98,7 +103,7 @@ class TestCase:
 
     def info(self):
         return {'key': self.key, 'title': self.title, 'description': self.description,
-                'worker': self.worker, 'can_end': bool(self.end_commands()),
+                'worker': self.worker, 'workers': self.workers, 'can_end': bool(self.end_commands()),
                 'end_phases': list(self.end_phases),
                 'needs_idle_dispatcher': self.needs_idle_dispatcher}
 
@@ -267,59 +272,7 @@ class CorruptedTransmission(TestCase):
 
 
 ###############################################################################
-# Test case 3: contradictory initial state
-
-class ContradictoryState(TestCase):
-    """Faulty sensors: the initial state reports the radar as emitting and as
-    silent. Without a check of the initial state the dispatcher distributes
-    it; all workers plan the same (first applicable method m1), the voter
-    confirms: a common-mode failure through the shared input."""
-
-    key = 'contradictory_state'
-    title = '3 · Contradictory initial state'
-    scenario = 'contradictory'
-    phases = {
-        'idle':       ('not run', 'ok'),
-        'started':    ('dispatcher sends a contradictory initial state', 'warn'),
-        'planning':   ('workers plan from the contradictory state', 'warn'),
-        'confirmed':  ('voter confirmed: identical plans from all workers', 'warn'),
-        'undetected': ('fault passed the TMR cluster undetected (common-mode failure)', 'fail'),
-        'unexpected': ('unexpected result (see log)', 'fail'),
-    }
-    busy_phases = ('started', 'planning', 'confirmed')
-    needs_idle_dispatcher = True
-
-    description = ('The dispatcher sends an initial state with radar1 both emitting and '
-                   'silent (faulty sensors). All workers plan m1, the voter confirms: the '
-                   'fault passes undetected (common-mode failure).')
-
-    def commands(self, request_id):
-        return [self.dispatch(self.scenario, request_id)]
-
-    def start_message(self):
-        return 'dispatcher sends scenario "contradictory" (radar_emitting and radar_silent)'
-
-    def follow(self, topic, data, run):
-        if topic == TOPIC_INPUT_TASK and self._rid(data, run):
-            facts = [f'{v}[{k}]' for v, d in data['state'].items()
-                     if v in ('radar_emitting', 'radar_silent') for k, x in d.items() if x]
-            return 'planning', f'input state: {" and ".join(facts)} hold at the same time', False
-        if topic == TOPIC_PLAN_RESULT and self._rid(data, run):
-            method = ('m2 (decoy search)' if any(t[0] == 'act_as_decoy' for t in data['plan'])
-                      else 'm1 (passive search)')
-            return (None, f'{data["worker_id"]}: {len(data["plan"])} tasks, '
-                          f'find_radar via {method}', False)
-        if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
-            return ('confirmed' if data['state'] == 'confirmed' else 'unexpected',
-                    f'voter: {data["state"]}: {data.get("reason")}', False)
-        r = self._report(topic, data, 'dispatcher', ('passed', 'failed'))
-        if r and self._rid(r, run) and run['phase'] in self.busy_phases:
-            return ('undetected' if r['state'] == 'passed' else 'unexpected'), self._quote(r), False
-        return None
-
-
-###############################################################################
-# Test case 4: unsuccessful node restart
+# Test case 3: unsuccessful node restart
 
 class RestartFailure(TestCase):
     """As the heartbeat failure, but every start-up of the restarted worker
@@ -328,7 +281,7 @@ class RestartFailure(TestCase):
     in standby, although the other two workers are operational."""
 
     key = 'restart_failure'
-    title = '4 · Unsuccessful node restart'
+    title = '3 · Unsuccessful node restart'
     phases = {
         'idle':           ('not run', 'ok'),
         'injected':       ('heartbeats stopped; every start-up will abort', 'warn'),
@@ -383,7 +336,7 @@ class RestartFailure(TestCase):
 
 
 ###############################################################################
-# Test case 5: unsuccessful node initialization
+# Test case 4: unsuccessful node initialization
 
 class InitFailure(TestCase):
     """The target worker and the monitor are restarted; the worker's start-up
@@ -393,7 +346,7 @@ class InitFailure(TestCase):
     the voting cycle, and no failure is detected."""
 
     key = 'init_failure'
-    title = '5 · Unsuccessful node initialization'
+    title = '4 · Unsuccessful node initialization'
     scenario = 'emitting'
     dispatch_after = 8.0           # s: monitor and worker have restarted by then
     phases = {
@@ -454,67 +407,175 @@ class InitFailure(TestCase):
 
 
 ###############################################################################
-# Test case 6: common-mode failure in the task plan, caught by the rule check
+# Test cases 5 and 6: local parameters out of tolerance
 
-class CommonModePlan(TestCase):
-    """Faulty mission: the high-level task is given twice. Every worker
-    decomposes it into the same plan of two sorties back to back, so the
-    voter confirms it unanimously (a common-mode failure the 2-of-3 vote
-    cannot see). The dispatcher's rule check rejects the plan at
-    return_to_base -> fly_to_area: nothing is executed."""
+class OutlierRounds(TestCase):
+    """Base of the test cases on inexact voting: in each round, the given
+    sensors of the given workers are shifted out of the voter's tolerance
+    for one input task (fault "sensor_outlier VAR OFFSET", see worker.py),
+    then the dispatcher sends that input task. rounds: [[(worker, sensor,
+    offset), ...], ...]. The input tasks of a run have the request ids
+    <request_id>-1, -2, ..."""
 
-    key = 'common_mode_plan'
-    title = '6 · Common-mode failure in the task plan'
-    scenario = 'duplicated_mission'
-    phases = {
-        'idle':       ('not run', 'ok'),
-        'started':    ('dispatcher sends a mission with a duplicated task', 'warn'),
-        'planning':   ('workers plan the duplicated mission', 'warn'),
-        'confirmed':  ('voter confirmed: identical plans from all workers', 'warn'),
-        'rejected':   ('rule check rejected the plan: nothing executed', 'ok'),
-        'unexpected': ('unexpected result (see log)', 'fail'),
-    }
-    busy_phases = ('started', 'planning', 'confirmed')
+    scenario = 'emitting'
+    rounds = []
+    expected = 'confirmed'          # voter verdict expected in every round
     needs_idle_dispatcher = True
 
-    description = ('The dispatcher sends a mission with suppress_enemy_radar(uav1, radar1) '
-                   'twice. All workers plan the same two sorties, the voter confirms; the '
-                   'rule check rejects return_to_base -> fly_to_area, nothing is executed.')
+    @property
+    def workers(self):
+        return sorted({w for r in self.rounds for w, _, _ in r})
+
+    def interval(self):
+        """s between rounds: a round's cycle must have ended (task sets are
+        sent after 3 s; demo mode paces a cycle at the dispatch interval)."""
+        return DEMO['dispatch_interval'] if demo() else 8.0
 
     def commands(self, request_id):
-        return [self.dispatch(self.scenario, request_id)]
+        out, dt = [], self.interval()
+        for i, faults in enumerate(self.rounds):
+            t0 = i * dt
+            out += [cmd(topic_fault(w), f'sensor_outlier {var} {off:g}', after=t0)
+                    for w, var, off in faults]
+            out.append(self.dispatch(self.scenario, f'{request_id}-{i + 1}', after=t0 + 0.5))
+        return out
 
-    def start_message(self):
-        return 'dispatcher sends scenario "duplicated_mission" (the same task twice)'
+    @staticmethod
+    def _round(data, run):
+        """The round (1, 2, ...) a message with a request id belongs to, or None."""
+        rid = (data or {}).get('request_id') if isinstance(data, dict) else None
+        base = run.get('request_id')
+        if not rid or not base or not rid.startswith(base + '-'):
+            return None
+        try:
+            return int(rid[len(base) + 1:])
+        except ValueError:
+            return None
+
+    def verdict_ok(self, k, data):
+        """(as expected?, log text) for the voter's final verdict of round k."""
+        raise NotImplementedError
 
     def follow(self, topic, data, run):
-        if topic == TOPIC_INPUT_TASK and self._rid(data, run):
-            tasks = ', '.join(f'{t[0]}({", ".join(t[1:])})' for t in data['mission'])
-            return 'planning', f'mission: {tasks}', False
-        if topic == TOPIC_PLAN_RESULT and self._rid(data, run):
-            names = [t[0] for t in data['plan']]
-            joins = [f'T{i:02d}→T{i + 1:02d}' for i in range(len(names) - 1)
-                     if names[i] == 'return_to_base']
-            return (None, f'{data["worker_id"]}: {len(names)} tasks, '
-                          f'{names.count("fly_to_area")} sorties'
-                          + (f' (return_to_base → fly_to_area at {", ".join(joins)})'
-                             if joins else ''), False)
-        if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
-            return ('confirmed' if data['state'] == 'confirmed' else 'unexpected',
-                    f'voter: {data["state"]}: {data.get("reason")}', False)
-        r = self._report(topic, data, 'dispatcher', ('passed', 'failed'))
-        if r and self._rid(r, run) and run['phase'] in self.busy_phases:
-            return ('rejected' if r['state'] == 'failed' else 'unexpected'), self._quote(r), False
+        phase = run['phase']
+        n = len(self.rounds)
+        if (topic == TOPIC_VOTER_EVENTS and isinstance(data, dict)
+                and data.get('state') in FINAL_VOTES):
+            k = self._round(data, run)
+            if k is None:
+                return None
+            ok, text = self.verdict_ok(k, data)
+            if not ok:
+                return 'unexpected', f'round {k}: voter: {data["state"]}: {text}', False
+            return (f'voted{k}' if k < n or self.expected == 'confirmed' else 'completed'), \
+                f'round {k}: voter: {data["state"]}: {text}', False
+        r = self._report(topic, data)
+        if r is None or phase in ('idle', 'unexpected'):
+            return None
+        node, st, k = r['node'], r['state'], self._round(r, run)
+        if node == 'monitor' and st == 'timeout':
+            return 'unexpected', 'unexpected: ' + self._quote(r), False
+        if k is None:
+            return None
+        if node in self.workers and r.get('test_fault') == 'sensor_outlier':
+            return None, f'round {k}: ' + self._quote(r), False
+        if node == 'dispatcher' and st in ('passed', 'failed', 'discarded'):
+            done = k == n and phase == f'voted{n}' and st == 'passed'
+            return ('completed' if done else None), f'round {k}: ' + self._quote(r), False
         return None
 
+
+class ChangingOutlier(OutlierRounds):
+    """In every round one worker's sensor reading is out of tolerance, but
+    not always the same worker's. Expected: each time the voter confirms
+    the plan with the other two values and outvotes the deviating worker;
+    the final plan is published every round; no node failure (the worker
+    is responsive, its planning is correct)."""
+
+    key = 'changing_outlier'
+    title = '5 · Changing outlier'
+    rounds = [[('worker-1', 'heading', 8)],
+              [('worker-3', 'position', 60)],
+              [('worker-1', 'airspeed', 12)],
+              [('worker-2', 'radar_bearing', 10)]]
+
+    @property
+    def phases(self):
+        n = len(self.rounds)
+        ph = {'idle': ('not run', 'ok'),
+              'started': (f'round 1 of {n}: one worker\'s sensor out of tolerance', 'warn')}
+        for k, faults in enumerate(self.rounds, 1):
+            w, var, _ = faults[0]
+            ph[f'voted{k}'] = (f'round {k} of {n}: {w} outvoted on {var}, plan confirmed'
+                               + ('' if k == n else '; next round'), 'info')
+        ph['completed'] = (f'all {n} rounds masked: a different worker outvoted each time, '
+                           f'no node failure', 'ok')
+        ph['unexpected'] = ('unexpected result (see log)', 'fail')
+        return ph
+
+    @property
+    def busy_phases(self):
+        return ('started',) + tuple(f'voted{k}' for k in range(1, len(self.rounds) + 1))
+
+    @property
+    def description(self):
+        steps = '; '.join(f'{k}: {w} {var} {off:+g}' for k, r in enumerate(self.rounds, 1)
+                          for w, var, off in r)
+        return (f'{len(self.rounds)} input tasks; for each, one worker\'s sensor is out of '
+                f'tolerance, not always the same worker ({steps}). The voter masks each '
+                f'deviation and outvotes that worker; no node failure.')
+
+    def start_message(self):
+        return f'{len(self.rounds)} rounds, one sensor out of tolerance each'
+
+    def verdict_ok(self, k, data):
+        w, var, _ = self.rounds[k - 1][0]
+        dissent = sorted({x for t in data.get('tasks', []) for x in t.get('dissent', [])})
+        ok = data['state'] == 'confirmed' and dissent == [w]
+        return ok, (f'outvoted: {", ".join(dissent) or "none"}'
+                    + ('' if ok else f' (expected {w})'))
+
+
+class NoAgreement(OutlierRounds):
+    """All three workers read the same sensor with values that differ by more
+    than the tolerance from each other: no value has a 2-of-3 majority within
+    eps. Expected: the voter rejects the plan, no final plan is sent, nothing
+    is published to the actuators; no node failure is detected (a
+    disagreement does not show which node is faulty)."""
+
+    key = 'no_agreement'
+    title = '6 · No agreement on a local parameter'
+    expected = 'rejected'
+    rounds = [[('worker-1', 'heading', -6), ('worker-3', 'heading', 6)]]
+    phases = {
+        'idle':       ('not run', 'ok'),
+        'started':    ('three different heading readings, pairwise out of tolerance', 'warn'),
+        'completed':  ('voter rejected the plan: nothing published, no node failure', 'ok'),
+        'unexpected': ('unexpected result (see log)', 'fail'),
+    }
+    busy_phases = ('started',)
+
+    @property
+    def workers(self):
+        return ['worker-1', 'worker-2', 'worker-3']   # worker-2's reading is the third value
+
+    description = ('worker-1 reads the heading 6° low, worker-3 6° high, worker-2 correctly: '
+                   'three values, pairwise more than ε = 2.1° apart. No value has a 2-of-3 '
+                   'majority: the voter rejects the plan and nothing is published.')
+
+    def start_message(self):
+        return 'heading: worker-1 -6°, worker-2 unchanged, worker-3 +6°'
+
+    def verdict_ok(self, k, data):
+        return data['state'] == 'rejected', data.get('reason') or ''
 
 TEST_WORKER = os.environ.get('TEST_WORKER', 'worker-2')
 
 TEST_CASES = {tc.key: tc for tc in [
     HeartbeatFailure(TEST_WORKER),
     CorruptedTransmission(TEST_WORKER),
-    ContradictoryState(TEST_WORKER),
     RestartFailure(TEST_WORKER),
     InitFailure(TEST_WORKER),
-    CommonModePlan(TEST_WORKER),
+    ChangingOutlier(TEST_WORKER),
+    NoAgreement(TEST_WORKER),
 ]}

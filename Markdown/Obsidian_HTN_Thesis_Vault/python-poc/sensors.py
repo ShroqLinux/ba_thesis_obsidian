@@ -60,3 +60,18 @@ def read(scenario_key, rng=random):
         local['radar_bearing'][r] = _angle(t['bearing'], ERROR['radar_bearing'], rng)
         local['radar_position'][r] = _point(t['position'], ERROR['radar_position'], rng)
     return local
+
+
+def shift(local, var, offset):
+    """Test cases "changing outlier" and "no agreement": copy of the local
+    state with sensor `var` shifted by `offset` (in its unit; a position is
+    shifted along x), so that the reading lies outside the voter's tolerance."""
+    out = {k: dict(v) for k, v in local.items()}
+    for key, v in out[var].items():
+        if isinstance(v, list):
+            out[var][key] = [round(v[0] + offset, 1), v[1]]
+        elif var in ('heading', 'radar_bearing'):
+            out[var][key] = round((v + offset) % 360.0, 1) % 360.0
+        else:
+            out[var][key] = round(v + offset, 1)
+    return out

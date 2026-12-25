@@ -665,7 +665,7 @@ function renderTests(d) {
     $('testList').dataset.key = key;
     $('testList').innerHTML = t.cases.map(c => `
       <div class="tcase" data-case="${c.key}">
-        <div class="tcase-head"><b>${esc(c.title)}<small>${esc(c.worker)}</small></b>
+        <div class="tcase-head"><b>${esc(c.title)}<small>${esc((c.workers || [c.worker]).join(', '))}</small></b>
           <span class="btns">${c.can_end ? `<button class="live-only end" data-case="${c.key}" data-action="end">End</button>` : ''}
           <button class="live-only run" data-case="${c.key}" data-action="start">Run</button></span></div>
         <details><summary>what it does</summary><p>${esc(c.description)}</p></details>
@@ -676,8 +676,10 @@ function renderTests(d) {
   }
   document.querySelectorAll('#testList .tcase').forEach(el => {
     const c = t.cases.find(x => x.key === el.dataset.case);
-    const w = d.workers.find(x => x.id === c.worker);
-    const alive = w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
+    const alive = (c.workers || [c.worker]).every(id => {
+      const w = d.workers.find(x => x.id === id);
+      return w && w.status !== 'offline' && w.age_s !== null && w.age_s < 3;
+    });
     el.classList.toggle('active', !!run && run.case === c.key);
     el.querySelector('button.run').disabled = REPLAY || !d.mqtt.connected || t.busy || !alive;
     const end = el.querySelector('button.end');
@@ -686,7 +688,7 @@ function renderTests(d) {
   });
   $('testSection').classList.toggle('suspended', t.busy);
   if (!run) { $('testPhase').textContent = ''; $('testMeter').innerHTML = ''; $('testLog').textContent = ''; return; }
-  $('testPhase').textContent = `${run.title} · ${run.worker}: ${run.label}`;
+  $('testPhase').textContent = `${run.title}: ${run.label}`;
   $('testPhase').style.color = LEVEL_COLOR[run.level] || 'var(--muted)';
   $('testMeter').innerHTML = run.progress ? `<small>${esc(run.progress.label)}</small>
       <div class="meter"><div style="width:${run.progress.pct}%"></div></div>` : '';

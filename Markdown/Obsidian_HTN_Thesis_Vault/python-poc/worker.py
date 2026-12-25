@@ -33,6 +33,9 @@ Topics (WORKER_ID defaults to the container hostname):
                                                             every later start-up aborts
                                   "init_failure"            (retained) restart; the
                                                             start-up never completes
+                                  "sensor_outlier VAR OFFSET"  shift sensor VAR by OFFSET
+                                                            (its unit) for the next input
+                                                            task: out of the voter's tolerance
                                   ""                        (retained) clear the fault
     sead/activity/<id>            JSON, retained: what this worker is doing (see
                                   protocol.Activity), published on every change; a
@@ -73,7 +76,7 @@ import paho.mqtt.client as mqtt
 import sead_htn                      # loads and registers the HTN domain
 import sensors
 from sead_htn import gtpyhop
-from params import fmt
+from params import fmt, LOCAL
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT, TOPIC_NODE_FAILURE,
                       TOPIC_SYSTEM_READY, TOPIC_CONFIG, CONFIG, DEMO, PUBLISH_DELAY,
                       apply_config, demo, topic_restart, topic_fault,
@@ -130,7 +133,8 @@ def main():
             'failed': set(),           # nodes reported failed; suspended until each is ready
             'started': False,          # start-up completed (online, heartbeats, planning)
             'startup_fault': None,     # retained fault seen during start-up
-            'corrupt_next': False}     # test case: corrupt the next task set
+            'corrupt_next': False,     # test case: corrupt the next task set
+            'outlier_next': None}      # test case: (sensor, offset) for the next input task
     startup_changed = threading.Event()
     gate = {'gen': 0}                  # bumped by every new task / suspension
     gate_lock = threading.Lock()
@@ -146,7 +150,7 @@ def main():
                      (topic_restart(WORKER_ID), 1), (topic_fault(WORKER_ID), 1),
                      (TOPIC_CONFIG, 1), (TOPIC_RESET, 1)])
 
-    def publish_result(task, result, gen):
+    def publish_result(task, result, gen, fault=None):
         """Send the task set to the voter PUBLISH_DELAY s after planning
         (plus the demo stagger, if on)."""
         delay = PUBLISH_DELAY
@@ -160,14 +164,17 @@ def main():
         with gate_lock:
             if gen != gate['gen'] or mode['suspended'] or mode['hung']:
                 return                     # superseded or suspended meanwhile
-        sent, fault = result, {}
+        sent, fault = result, dict(fault or {})
         if mode['corrupt_next'] and result['tasks']:
             mode['corrupt_next'] = False
             sent, t = corrupt(result)
             fault = {'test_fault': 'corrupted_transmission', 'task_id': t['task_id']}
         client.publish(TOPIC_PLAN_RESULT, json.dumps(sent), qos=1)
-        activity('sent', 'task set sent to the voter' + (
-            f' (test fault: {fault["task_id"]} altered in transmission)' if fault else '')
+        note = (f' (test fault: {fault["task_id"]} altered in transmission)'
+                if fault.get('test_fault') == 'corrupted_transmission'
+                else f' (test fault: {fault["text"]})' if fault else '')
+        fault.pop('text', None)
+        activity('sent', 'task set sent to the voter' + note
             + '; waiting for the next input task', request_id=task['request_id'], **fault)
         status = f'{len(result["plan"])} tasks' if result['success'] else 'NO PLAN'
         log(f'input_task #{result["request_id"]} {result["scenario"]}: {status} '
@@ -205,6 +212,15 @@ def main():
             elif fault == 'corrupted_transmission':
                 mode['corrupt_next'] = True
                 log('TEST CASE: the next task set is corrupted in transmission')
+            elif fault.startswith('sensor_outlier '):
+                try:
+                    _, var, offset = fault.split()
+                    if var not in sensors.ERROR:
+                        raise ValueError(var)
+                    mode['outlier_next'] = (var, float(offset))
+                    log(f'TEST CASE: sensor {var} shifted by {offset} for the next input task')
+                except ValueError:
+                    log(f'invalid test fault {fault!r}')
             elif fault == 'init_failure':
                 log('TEST CASE: init failure: restarting into a start-up that never completes')
                 threading.Thread(target=restart, daemon=True,
@@ -245,6 +261,14 @@ def main():
         try:
             task = json.loads(msg.payload)
             local = sensors.read(task['scenario'], SENSOR_RNG)     # local state
+            fault = None
+            if mode['outlier_next']:       # test case: one sensor out of tolerance
+                var, offset = mode['outlier_next']
+                mode['outlier_next'] = None
+                local = sensors.shift(local, var, offset)
+                fault = {'test_fault': 'sensor_outlier', 'sensor': var, 'offset': offset,
+                         'text': f'sensor {var} off by {offset:+g}'
+                                 + ('°' if LOCAL[var]['unit'] == '°' else f' {LOCAL[var]["unit"]}')}
             result = plan_request(task, WORKER_ID, local)
         except (ValueError, KeyError, TypeError) as e:
             log(f'invalid input_task: {e!r}')
@@ -258,7 +282,7 @@ def main():
             gate['gen'] += 1
             gen = gate['gen']
         # in a thread: the publish delay must not block the MQTT callbacks
-        threading.Thread(target=publish_result, args=(task, result, gen), daemon=True).start()
+        threading.Thread(target=publish_result, args=(task, result, gen, fault), daemon=True).start()
 
     def on_disconnect(c, userdata, flags, reason_code, properties):
         log(f'disconnected: {reason_code}')
