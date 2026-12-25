@@ -41,6 +41,8 @@
   .box .sub { font-weight:400; color:var(--muted); font-size:11px; }
   .msg { font-size:12px; line-height:1.3; display:flex; gap:6px; align-items:flex-start; }
   .msg .dot { width:9px; height:9px; border-radius:50%; margin-top:3px; flex:none; background:var(--idle); }
+  /* long status texts are cut after 4 lines (full text on hover) so they stay in their box */
+  .msg .txt { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
   .msg .age { color:var(--muted); font-size:10px; white-space:nowrap; margin-left:auto; padding-left:4px; }
   .msg.lvl-ok .dot { background:var(--ok); }   .msg.lvl-info .dot { background:var(--info); }
   .msg.lvl-warn .dot { background:var(--warn); } .msg.lvl-fail .dot { background:var(--fail); }
@@ -147,7 +149,7 @@ const arrows = {
   monitor: arrow('monitor', [[4.8, CBOT - 0.05], [4.8, PTOP + 0.05]], true, true),
   actor:   arrow('actor', [[1.9, 0.95 + BH / 2], [1.9, 3.1], [12.2, 3.1], [12.2, ATOP + 0.05]]),
 };
-label('input', 3.5, -0.2, 'initial state, goal<br>(high-level tasks)', 'right');
+label('input', 3.5, -0.2, 'global state<br>(initial state, high-level task)', 'right');
 label('monitor', 4.8, -0.75, '<div style="text-align:center">monitoring,<br>state management</div>', 'center');
 label('plan', 6.3, -0.2, 'task plan<br><span style="color:#6b7280">task sets to the voter</span>');
 label('actor', 7.0, 3.45, 'final task plan <span style="color:#6b7280">(compiled by the voter, rule check passed)</span>', 'center');
@@ -172,7 +174,7 @@ function setMsg(id, c, keepName) {
   const e = document.getElementById('m-' + id); if (!e) return;
   const name = keepName ? e.querySelector('.wname').outerHTML : '';
   e.className = 'msg ' + (keepName ? 'wrow ' : '') + 'lvl-' + c.level;
-  e.innerHTML = name + `<span class="dot"></span><span>${esc(c.msg)}</span><span class="age">${fmtAge(c.ts)}</span>`;
+  e.innerHTML = name + `<span class="dot"></span><span class="txt" title="${esc(c.msg)}">${esc(c.msg)}</span><span class="age">${fmtAge(c.ts)}</span>`;
 }
 const esc = s => String(s).replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch]));
 

@@ -20,22 +20,29 @@ This module does not import GTPyhop, so the voter can use it.
 
 import math
 
-# Local parameters (tab:local-parameters): unit, distance measure, threshold
+# Local parameters (tab:local-parameters): unit, distance measure, threshold.
+# The names are also the names of the local state variables (sensors.py).
 LOCAL = {
-    'position': {'unit': 'm',  'kind': 'position', 'eps': 13.0},   # [x, y] in m
-    'heading':  {'unit': '°',  'kind': 'angle',    'eps': 2.1},    # degrees, 0..360
-    'airspeed': {'unit': 'kn', 'kind': 'scalar',   'eps': 4.2},
+    # the drone's own conditions
+    'position':       {'unit': 'm',  'kind': 'position', 'eps': 13.0},   # [x, y] in m
+    'heading':        {'unit': '°',  'kind': 'angle',    'eps': 2.1},    # degrees, 0..360
+    'airspeed':       {'unit': 'kn', 'kind': 'scalar',   'eps': 4.2},
+    'altitude':       {'unit': 'm',  'kind': 'scalar',   'eps': 15.0},
+    'fuel':           {'unit': 'kg', 'kind': 'scalar',   'eps': 6.0},
+    # the radar, as measured by the drone's passive (ESM) sensors
+    'radar_bearing':  {'unit': '°',  'kind': 'angle',    'eps': 3.0},    # from the drone
+    'radar_position': {'unit': 'm',  'kind': 'position', 'eps': 250.0},  # estimated [x, y]
 }
 
 # Parameter names of every primitive task, in argument order. A name listed
 # in LOCAL is a local parameter, every other one is global.
 ACTION_PARAMS = {
     'fly_to_area':      ['drone', 'area', 'position', 'heading', 'airspeed'],
-    'act_as_decoy':     ['drone', 'radar'],
-    'listen_passively': ['drone', 'radar'],
-    'suppress_radar':   ['drone', 'radar'],
+    'act_as_decoy':     ['drone', 'radar', 'altitude'],
+    'listen_passively': ['drone', 'radar', 'radar_bearing'],
+    'suppress_radar':   ['drone', 'radar', 'radar_position'],
     'check_result':     ['drone', 'radar'],
-    'return_to_base':   ['drone'],
+    'return_to_base':   ['drone', 'fuel'],
 }
 
 

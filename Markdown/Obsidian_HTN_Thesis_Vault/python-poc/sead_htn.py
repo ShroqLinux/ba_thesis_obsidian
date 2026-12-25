@@ -17,11 +17,13 @@ with GTPyhop. Mirrors fig:htn-sead in the thesis:
 
 Global and local state (thesis: fig:worker-data): the state of a scenario
 is the global state, distributed by the dispatcher and identical at every
-worker. The drone's current conditions (position, heading, airspeed) are
-local state: each worker reads them from its own sensors (sensors.py) and
-adds them to its copy of the state before planning. Local state only fills
-in the local parameters of fly_to_area; no precondition reads it, so the
-choice of methods and tasks depends on the global state alone.
+worker. The drone's current conditions (position, heading, airspeed,
+altitude, fuel) and its passive measurements of the radar (bearing,
+estimated position) are local state: each worker reads them from its own
+sensors (sensors.py) and adds them to its copy of the state before
+planning. Local state only fills in the local parameters of the primitive
+tasks (params.ACTION_PARAMS); no precondition reads it, so the choice of
+methods and tasks depends on the global state alone.
 
 Run:  python3 sead_htn.py
 """
@@ -56,7 +58,9 @@ gtpyhop.Domain(domain_name)
 #
 # Local state (added by each worker from its own sensors, see sensors.py):
 #   position[d]  [x, y] in m      heading[d]  deg      airspeed[d]  kn
-# Only read by m0 to fill in the local parameters of fly_to_area.
+#   altitude[d]  m                fuel[d]     kg
+#   radar_bearing[r]   deg, from the drone     radar_position[r]  [x, y] in m
+# Only read by the methods to fill in the local parameters of their subtasks.
 
 def initial_state(name, radar_emitting, drone_ready=True):
     """uav1 at its base, radar1 in area_a, emitting or silent."""
@@ -102,7 +106,10 @@ def fly_to_area(state, d, area, position, heading, airspeed):
         return state
 
 
-def act_as_decoy(state, d, r):
+# The local parameters (last arguments, from the worker's own sensors) are
+# passed on to the actuators; they have no effect on the planning state.
+
+def act_as_decoy(state, d, r, altitude):
     # The drone mimics a high-value target to provoke the radar into emitting.
     if state.at_area[d]:
         state.radar_emitting[r] = True
@@ -110,14 +117,14 @@ def act_as_decoy(state, d, r):
         return state
 
 
-def listen_passively(state, d, r):
+def listen_passively(state, d, r, radar_bearing):
     # Passive ESM sensing only works if the radar is emitting.
     if state.radar_emitting[r]:
         state.radar_located[r] = True
         return state
 
 
-def suppress_radar(state, d, r):
+def suppress_radar(state, d, r, radar_position):
     if state.radar_located[r]:
         state.radar_suppressed[r] = True
         return state
@@ -129,7 +136,7 @@ def check_result(state, d, r):
         return state
 
 
-def return_to_base(state, d):
+def return_to_base(state, d, fuel):
     if state.at_area[d]:
         state.at_base[d] = True
         state.at_area[d] = False
@@ -154,9 +161,9 @@ def m0_standard_sead(state, d, r):
         return [('fly_to_area', d, area, state.position[d], state.heading[d],
                  state.airspeed[d]),
                 ('find_radar', d, r),
-                ('suppress_radar', d, r),
+                ('suppress_radar', d, r, state.radar_position[r]),
                 ('check_result', d, r),
-                ('return_to_base', d)]
+                ('return_to_base', d, state.fuel[d])]
 
 
 gtpyhop.declare_task_methods('suppress_enemy_radar', m0_standard_sead)
@@ -167,14 +174,14 @@ gtpyhop.declare_task_methods('suppress_enemy_radar', m0_standard_sead)
 def m1_passive_search(state, d, r):
     """pre: radar emitting"""
     if state.radar_emitting[r]:
-        return [('listen_passively', d, r)]
+        return [('listen_passively', d, r, state.radar_bearing[r])]
 
 
 def m2_decoy_search(state, d, r):
     """pre: radar silent"""
     if state.radar_silent[r]:
-        return [('act_as_decoy', d, r),
-                ('listen_passively', d, r)]
+        return [('act_as_decoy', d, r, state.altitude[d]),
+                ('listen_passively', d, r, state.radar_bearing[r])]
 
 
 gtpyhop.declare_task_methods('find_radar', m1_passive_search, m2_decoy_search)
@@ -221,11 +228,21 @@ def _contradictory_state():
 # workers' sensors measure (local state).
 
 # True conditions of each drone: position [x, y] in m, heading in deg,
-# airspeed in kn. uav2 heads almost due north, so its heading readings
-# straddle 0/360 deg.
+# airspeed in kn, altitude in m, fuel in kg. uav2 heads almost due north, so
+# its heading readings straddle 0/360 deg.
 CONDITIONS = {
-    'uav1': {'position': [1204.0, 853.0], 'heading': 74.0, 'airspeed': 96.0},
-    'uav2': {'position': [1180.0, 871.0], 'heading': 359.8, 'airspeed': 92.0},
+    'uav1': {'position': [1204.0, 853.0], 'heading': 74.0, 'airspeed': 96.0,
+             'altitude': 1500.0, 'fuel': 640.0},
+    'uav2': {'position': [1180.0, 871.0], 'heading': 359.8, 'airspeed': 92.0,
+             'altitude': 1450.0, 'fuel': 610.0},
+}
+
+# True position [x, y] in m of a radar in each area. Its bearing from the
+# drone follows from the two positions.
+AREA_POSITION = {
+    'area_a': [9850.0, 4120.0],
+    'area_b': [7300.0, 9600.0],
+    'area_c': [15200.0, 2400.0],
 }
 
 SCENARIOS = {
@@ -297,11 +314,21 @@ def mission_of(sc):
 
 
 def true_conditions(key):
-    """True conditions of the drones in scenario `key` (measured by the
-    workers' sensors): {drone: {'position', 'heading', 'airspeed'}}."""
-    sc = SCENARIOS.get(key, {})
-    drones = sc['state']().drone_ready if 'state' in sc else CONDITIONS
-    return {d: dict(sc.get('conditions', {}).get(d, CONDITIONS[d])) for d in drones}
+    """True conditions in scenario `key`, measured by the workers' sensors:
+        {'drones': {drone: {'position', 'heading', 'airspeed', 'altitude', 'fuel'}},
+         'radars': {radar: {'position', 'bearing'}}}
+    The bearing of a radar is measured from the drone of the mission."""
+    import math
+    sc = SCENARIOS[key]
+    state = sc['state']()
+    drones = {d: dict(CONDITIONS[d]) for d in state.drone_ready}
+    own = drones[mission_of(sc)[0][1]]['position']
+    radars = {}
+    for r, area in state.radar_area.items():
+        x, y = AREA_POSITION[area]
+        bearing = math.degrees(math.atan2(x - own[0], y - own[1])) % 360.0  # from north, clockwise
+        radars[r] = {'position': [x, y], 'bearing': round(bearing, 1)}
+    return {'drones': drones, 'radars': radars}
 
 
 def with_local_state(state, local):

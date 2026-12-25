@@ -34,7 +34,7 @@ Endpoints:
     GET  /api/system              each component's own activity report
                                   (sead/activity/<node>) + recent
                                   message flows, for the diagram
-    GET  /api/scenarios           scenario list with initial states
+    GET  /api/scenarios           scenario list with initial states, parameter names
     POST /api/run                 {"scenario": KEY} -> input_task (or local plan)
     GET  /api/view[?request_id=]  tracked worker's result for a request
                                   (default: its latest), incl. tree
@@ -77,6 +77,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import sead_htn                      # noqa: E402  (registers the domain)
 import sensors                       # noqa: E402
+import params                        # noqa: E402
 from sead_htn import gtpyhop         # noqa: E402
 from planner import plan_request     # noqa: E402
 from protocol import (TOPIC_INPUT_TASK, TOPIC_PLAN_RESULT,    # noqa: E402
@@ -152,6 +153,8 @@ class UIState:
         self.workers = {}                # worker_id -> {'status', 'last', 'seen', 'monitor'}
         self.dispatcher = None           # last dispatcher/status
         self.results = {}                # request_id -> {worker_id: {'success', 'tasks'}}
+        self.tasksets = {}               # request_id -> {worker_id: {'success', 'tasks',
+                                         #                            'local_state'}}
         self.requests = {}               # request_id -> input_task message
         self.tracked = {}                # request_id -> plan_result of the tracked worker
         self.latest = None               # request_id of the tracked worker's latest result
@@ -170,7 +173,8 @@ class UIState:
         self.offline = {}                # component -> time its offline status arrived
         self.flows = {}
 
-    PER_REQUEST = ('results', 'requests', 'tracked', 'published', 'votes', 'rulechecks')
+    PER_REQUEST = ('results', 'tasksets', 'requests', 'tracked', 'published', 'votes',
+                   'rulechecks')
 
     def clone(self, keep=20):
         """Independent copy (for a replay base) with the per-request history
@@ -219,6 +223,13 @@ class UIState:
                   dict(self.results.get(result['request_id'], {}),
                        **{result['worker_id']: {'success': result['success'],
                                                 'tasks': len(result['plan'])}}))
+        entry = {'success': result['success'], 'tasks': result['tasks'],
+                 'local_state': result.get('local_state', {})}
+        self._put(self.tasksets, result['request_id'],
+                  dict(self.tasksets.get(result['request_id'], {}),
+                       **{result['worker_id']: entry}))
+        self._emit('taskset', {'request_id': result['request_id'],
+                               'worker_id': result['worker_id'], 'entry': entry})
         if result['worker_id'] in (TRACK_WORKER, 'local'):
             self._put(self.tracked, result['request_id'], result)
             self.latest = result['request_id']
@@ -404,6 +415,8 @@ class UIState:
             'vote': self.votes.get(request_id),
             'rule_check': self.rulechecks.get(request_id),
             'published': self.published.get(request_id),
+            'expected': DIAGRAM_WORKERS,
+            'tasksets': self.tasksets.get(request_id, {}),
         }
 
     def workers_list(self, now):
@@ -950,7 +963,12 @@ class Handler(BaseHTTPRequestHandler):
                                    'description': s['description'],
                                    'mission': [list(t) for t in sead_htn.mission_of(s)],
                                    'state': state_to_dict(s['state']())}
-                                  for k, s in sead_htn.SCENARIOS.items()]})
+                                  for k, s in sead_htn.SCENARIOS.items()],
+                    # parameter names of every primitive task and the local
+                    # parameters (unit, eps), to label the arguments in the UI
+                    'params': {'actions': params.ACTION_PARAMS,
+                               'local': {k: {'unit': v['unit'], 'eps': v['eps']}
+                                         for k, v in params.LOCAL.items()}}})
             elif url.path == '/api/view':
                 with LOCK:
                     st = self._state(q)

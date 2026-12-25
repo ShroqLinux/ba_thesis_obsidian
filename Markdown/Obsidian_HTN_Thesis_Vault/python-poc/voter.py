@@ -134,10 +134,11 @@ def vote(task_sets, plan_found, expected):
         rec = {'index': i, 'task_id': f'T{i:02d}', 'name': None, 'globals': [], 'locals': [],
                'votes': {w: label(entry[w]) for w in expected}, 'end': False, 'final': None}
         if n < quorum:                                   # no majority for the task itself
-            rec.update(agree=[], dissent=list(expected), ok=False)
+            rec.update(same=[], agree=[], dissent=list(expected), ok=False)
             tasks.append(rec)
             continue
-        same = [w for w in expected if keys[w] == majority]
+        same = [w for w in expected if keys[w] == majority]   # exact match: name + globals
+        rec['same'] = same
         if majority is None:                             # a majority: the plan has ended
             rec.update(end=True, agree=same, dissent=[w for w in expected if w not in same],
                        ok=True)
@@ -181,8 +182,9 @@ def outvoted(tasks, worker):
     for t in tasks:
         if worker not in t['dissent']:
             continue
-        bad = [f'{t["task_id"]} {lp["name"]}: {lp["dist"][worker]:g} {lp["unit"]} > '
-               f'{lp["eps"]:g} {lp["unit"]}' for lp in t['locals']
+        u = lambda lp: lp['unit'] if lp['unit'] == '°' else ' ' + lp['unit']   # 9.1°, 36.8 m
+        bad = [f'{t["task_id"]} {lp["name"]}: {lp["dist"][worker]:g}{u(lp)} > '
+               f'{lp["eps"]:g}{u(lp)}' for lp in t['locals']
                if worker in lp['dist'] and worker not in lp['accepted']]
         out += bad or [f'{t["task_id"]} task']
     return out

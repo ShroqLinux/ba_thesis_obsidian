@@ -2,40 +2,125 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SEAD HTN</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --line:#d8dce3; --text:#1d2330; --muted:#6b7280;
-          --chosen:#2563eb; --ok:#15803d; --fail:#b91c1c; --run:#d97706; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
-  header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); }
-  header h1 { margin:0; font-size:16px; }
-  header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-  .modes { display:flex; align-items:center; gap:14px; font-size:12px; }
+  :root { --bg:#f4f5f7; --card:#fff; --line:#dfe2e8; --soft:#eef0f3; --text:#1d2330; --muted:#6b7280;
+          --chosen:#2563eb; --chosen-bg:#eff4ff; --ok:#15803d; --ok-bg:#e6f4ea; --fail:#b91c1c;
+          --fail-bg:#fdecec; --run:#b45309; --run-bg:#fff4e0;
+          --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }
+  code, .mono { font-family:var(--mono); }
+  small { font-size:12px; }
+
+  /* header */
+  header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:var(--card);
+           border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:16px; white-space:nowrap; }
+  #mission { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .modes { display:flex; align-items:center; gap:14px; font-size:13px; margin-left:auto; white-space:nowrap; }
+  .modes a { color:var(--chosen); text-decoration:none; }
+  .modes a:hover { text-decoration:underline; }
   .modes label { display:flex; align-items:center; gap:4px; cursor:pointer; }
+  #resetBtn { border:1px solid var(--fail); color:var(--fail); background:#fff; }
   #demoBanner { display:none; font-weight:700; font-size:11px; letter-spacing:.04em; color:#fff;
                 background:var(--run); padding:3px 8px; border-radius:10px; }
   body.demo #demoBanner { display:inline-block; }
   body.demo header { background:#fff8ec; }
-  header code { color:var(--muted); }
-  main { display:grid; grid-template-columns: 260px 1fr; gap:14px; padding:14px; }
-  .row { display:grid; grid-template-columns: 1fr 1.1fr 1fr; gap:14px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:12px; }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 8px; }
+
+  /* cycle overview: one step per stage of the redundant planning cycle */
+  #flow { display:flex; align-items:stretch; gap:0; padding:12px 20px 0; }
+  .fstep { flex:1; min-width:0; background:var(--card); border:1px solid var(--line); border-radius:8px;
+           padding:8px 12px; border-left:4px solid var(--line); }
+  .fstep b { display:block; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .fstep span { display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fstep.ok { border-left-color:var(--ok); } .fstep.ok span { color:var(--ok); }
+  .fstep.run { border-left-color:var(--run); } .fstep.run span { color:var(--run); }
+  .fstep.fail { border-left-color:var(--fail); } .fstep.fail span { color:var(--fail); }
+  .farrow { align-self:center; color:#9aa3b2; padding:0 6px; font-size:18px; }
+
+  /* layout */
+  main { display:grid; grid-template-columns:270px minmax(0, 1fr); gap:14px; padding:14px 20px 24px; }
   .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+  .row { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.25fr); gap:14px; align-items:start; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; min-width:0; }
+  h2 { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; text-transform:uppercase;
+       letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  h2 .info { text-transform:none; letter-spacing:0; font-weight:normal; font-size:12px; }
+  h2 .track { text-transform:none; letter-spacing:0; color:#fff; background:var(--chosen);
+              padding:1px 8px; border-radius:9px; font-weight:600; }
+  .muted { color:var(--muted); }
+  .placeholder { color:var(--muted); text-align:center; padding:40px 0; margin:0; }
+  details > summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:8px; }
+  .log { font:12px/1.5 var(--mono); background:#f6f7f9; padding:8px; border-radius:6px; white-space:pre-wrap;
+         max-height:180px; overflow:auto; margin-top:6px; }
 
+  /* status pills */
+  .pill { display:inline-block; font-weight:600; font-size:12px; padding:2px 10px; border-radius:10px;
+          color:#fff; background:var(--muted); }
+  .pill.waiting, .pill.receiving, .pill.checking { background:var(--run); }
+  .pill.confirmed, .pill.passed, .pill.published, .pill.ready { background:var(--ok); }
+  .pill.rejected, .pill.incomplete, .pill.offline, .pill.failed, .pill.discarded,
+  .pill.suspended, .pill.no_plan { background:var(--fail); }
+  .status-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+  .status-line .reason { font-size:13px; }
+
+  /* sidebar: system and nodes */
+  section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
+  #workers { width:100%; border-collapse:collapse; margin-top:8px; }
+  #workers td { padding:4px 0; border-top:1px solid var(--soft); font-size:13px; }
+  #workers td:last-child { text-align:right; color:var(--muted); font-size:12px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:8px; background:var(--muted); }
+  .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); }
+  .dot.offline, .dot.failed { background:var(--fail); }
+  #sysLog { font:12px/1.5 var(--mono); max-height:120px; overflow:auto; white-space:pre-wrap; color:var(--muted); margin-top:4px; }
+  #sysLog .latest { color:var(--text); }
+  #sysLog:empty { display:none; }
+
+  /* dispatcher */
+  .disp-head { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  button { font:inherit; font-size:13px; padding:4px 12px; border:0; border-radius:5px; color:#fff; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:default; }
+  #dispStart { background:var(--ok); } #dispStop { background:var(--fail); }
+  #dispState { font-weight:600; font-size:13px; margin-left:auto; }
+  #dispMsg { color:var(--muted); font-size:12px; margin-bottom:6px; }
+  label.loop { font-size:13px; display:flex; align-items:center; gap:3px; cursor:pointer; }
+  ol.disp { margin:0; padding:0; list-style:none; font-size:13px; }
+  ol.disp li { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:8px; padding:4px 8px; border-radius:5px;
+               cursor:pointer; color:var(--muted); }
+  ol.disp li:hover { background:#f3f4f6; }
+  ol.disp li.sent { color:var(--text); } ol.disp li.current { background:var(--chosen-bg); }
+  ol.disp li.shown { box-shadow:inset 3px 0 0 var(--chosen); }
+  ol.disp li small { margin-left:auto; font:12px var(--mono); white-space:nowrap; color:var(--muted); }
+
+  /* scenarios: one line each, the description of the selected one is shown */
   .scenario { display:block; width:100%; text-align:left; border:1px solid var(--line); background:#fff;
-              border-radius:5px; padding:8px; margin-bottom:6px; cursor:pointer; font:inherit; }
-  .scenario.active { border-color:var(--chosen); background:#eff4ff; }
-  .scenario small { display:block; color:var(--muted); }
+              color:var(--text); border-radius:6px; padding:6px 10px; margin-bottom:5px; cursor:pointer; }
+  .scenario:hover { border-color:#b8c3d6; }
+  .scenario b { font-weight:600; font-size:13px; }
+  .scenario small { display:block; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .scenario.active { border-color:var(--chosen); background:var(--chosen-bg); }
+  .scenario.active small { white-space:normal; }
 
-  table { width:100%; border-collapse:collapse; font:12px ui-monospace, monospace; }
-  td { padding:3px 4px; border-bottom:1px solid #eef0f3; vertical-align:top; }
-  td:first-child { color:var(--muted); }
-  td.changed { background:#fef3c7; }
+  /* test cases */
+  .tcase { border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-bottom:5px; }
+  .tcase.active { border-color:var(--chosen); background:#f8faff; }
+  .tcase-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .tcase-head b { font-weight:600; font-size:13px; }
+  .tcase-head small { display:block; color:var(--muted); font-weight:normal; }
+  .tcase-head .btns { display:flex; gap:4px; flex-shrink:0; }
+  .tcase details summary { margin-top:2px; }
+  .tcase details p { margin:4px 0 0; color:var(--muted); font-size:12px; }
+  .tcase button.run { background:var(--chosen); }
+  .tcase button.end { background:#666; }
+  #testPhase { font-weight:600; font-size:13px; margin:8px 0 4px; }
+  #testLog { font:12px var(--mono); white-space:pre-wrap; }
+  .meter { height:6px; background:var(--soft); border-radius:3px; overflow:hidden; margin:4px 0; }
+  .meter div { height:100%; background:var(--run); transition:width .9s linear; }
 
   /* HTN tree */
-  .tree { overflow-x:auto; padding-bottom:6px; }
+  .tree { overflow-x:auto; padding-bottom:6px; }   /* zoomed out by fitTree() if too wide */
   .tree ul { display:flex; justify-content:center; margin:0; padding:18px 0 0; position:relative; }
   .tree > ul { padding-top:0; width:max-content; min-width:100%; }
   .tree li { list-style:none; text-align:center; position:relative; padding:18px 4px 0; }
@@ -47,150 +132,107 @@
   .tree li:first-child::before, .tree li:last-child::after { border:0 none; }
   .tree li:last-child::before { border-right:1px solid #9aa3b2; border-radius:0 4px 0 0; }
   .tree li:first-child::after { border-radius:4px 0 0 0; }
-  .tree ul ul::before { content:''; position:absolute; top:0; left:50%; height:18px;
-                        border-left:1px solid #9aa3b2; }
+  .tree ul ul::before { content:''; position:absolute; top:0; left:50%; height:18px; border-left:1px solid #9aa3b2; }
   .tree > ul > li { padding-top:0; } .tree > ul > li::before, .tree > ul > li::after { display:none; }
-  .node { display:inline-block; padding:3px 8px; border-radius:4px; font:11px ui-monospace, monospace;
-          line-height:1.3; }
-  .node small { display:block; font-size:10px; color:var(--muted); font-weight:normal; }
+  .node { display:inline-block; padding:4px 9px; border-radius:5px; font:12px/1.35 var(--mono); max-width:190px; }
+  .node .g { display:block; color:var(--muted); }
+  .node .l { display:block; color:#7c5e10; font-size:11px; }
   .task { border:3px double #93a4c3; background:#eef2fb; font-weight:600; }
+  .task .g { font-weight:normal; }
   .action { border:1px solid #9aa3b2; background:#fff; }
   .method { border:1px dashed #e0a458; background:#fff6ec; }
-  .pre { display:block; color:var(--muted); font-style:italic; font-size:10px; }
-  .badge { display:inline-block; font:9px system-ui; padding:0 5px; border-radius:8px; margin-top:2px;
+  .pre { display:block; color:var(--muted); font-style:italic; font-size:11px; }
+  .badge { display:inline-block; font:10px system-ui; padding:0 6px; border-radius:8px; margin-top:2px;
            color:#fff; background:#9aa3b2; }
   .m-chosen > .method { border-style:solid; border-color:var(--chosen); }
   .m-chosen > .method .badge { background:var(--chosen); }
-  .m-not_applicable > .method .badge, .m-failed > .method .badge { background:var(--muted); }
   .m-unused, .m-untried, .m-not_applicable, .m-failed { opacity:.45; }
-  .step { display:block; color:var(--muted); font-size:10px; }
+  .step { display:block; color:var(--chosen); font-size:11px; font-weight:600; }
+  .tree-legend { font-size:12px; color:var(--muted); margin-top:6px; }
+  .tree-legend .l { color:#7c5e10; }
 
-  ol.plan { margin:0; padding-left:0; list-style:none; font:12px ui-monospace, monospace; }
-  ol.plan li { padding:2px 4px; border-radius:3px; }
-  .local { color:var(--chosen); }
-  .scope { font:9px system-ui; color:var(--muted); margin-left:2px; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
-  .dot.alive { background:var(--ok); } .dot.stale { background:var(--run); } .dot.offline, .dot.failed { background:var(--fail); }
-  #workers small { color:var(--muted); }
-  .disp-head { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
-  .disp-head button { font:inherit; font-size:12px; padding:3px 10px; border:0; border-radius:4px;
-                      color:#fff; cursor:pointer; }
-  .disp-head button:disabled { opacity:.4; cursor:default; }
-  #dispStart { background:var(--ok); } #dispStop { background:var(--fail); }
-  #dispState { font-weight:600; font-size:12px; margin-left:auto; }
-  #dispMsg { color:var(--muted); font-size:11px; margin-bottom:6px; }
-  ol.disp { margin:0; padding:0; list-style:none; font-size:12px; }
-  ol.disp li { display:flex; justify-content:space-between; padding:3px 6px; border-radius:3px;
-               cursor:pointer; color:var(--muted); }
-  ol.disp li:hover { background:#f3f4f6; }
-  ol.disp li.sent { color:var(--text); } ol.disp li.current { background:#eff4ff; color:var(--text); }
-  ol.disp li { flex-direction:column; }
-  ol.disp li small { font:11px ui-monospace, monospace; white-space:nowrap; padding-left:14px; }
-  h2 .track { text-transform:none; letter-spacing:0; color:#fff; background:var(--chosen);
-              padding:1px 6px; border-radius:8px; font-weight:600; margin-left:6px; }
-  h2 .info { text-transform:none; letter-spacing:0; font-weight:normal; font-family:ui-monospace, monospace;
-             margin-left:6px; }
-  .placeholder { color:var(--muted); text-align:center; padding:40px 0; margin:0; }
-  /* voter */
-  #voterState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
-                color:#fff; background:var(--muted); }
-  #voterState.waiting, #voterState.receiving, #voterState.checking { background:var(--run); }
-  table.votes tr.latest td { background:#fff4e0; }
-  #voterState.confirmed { background:var(--ok); }
-  #voterState.rejected, #voterState.incomplete, #voterState.offline { background:var(--fail); }
-  #voterOnline { color:var(--muted); font-size:11px; margin-left:6px; }
-  #voterReason { font-size:12px; margin:6px 0; }
-  .chips { display:flex; gap:6px; margin:6px 0; }
-  .chip { font:11px ui-monospace, monospace; padding:2px 6px; border-radius:4px; border:1px solid var(--line);
-          color:var(--muted); }
-  .chip.got { border-color:var(--ok); color:var(--ok); background:#e8f6ec; }
-  table.votes { margin-top:6px; }
-  table.votes th { font:10px system-ui; color:var(--muted); text-align:left; padding:2px 4px; }
-  table.votes td.agree { color:var(--ok); } table.votes td.dissent { color:var(--fail); background:#fde8e8; }
-  table.votes td.end { color:var(--muted); }
-  table.votes td { font:11px ui-monospace, monospace; padding:2px 4px; white-space:nowrap; }
-  table.votes tr.lp td { font-size:10px; color:var(--muted); }
-  table.votes tr.lp td.agree { color:var(--ok); } table.votes tr.lp td.dissent { color:var(--fail); }
-  table.votes .ref { font-weight:700; }
-  /* published task plan (to the actuators) */
-  #pubState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
-              color:#fff; background:var(--muted); }
-  #pubState.waiting { background:var(--run); } #pubState.published { background:var(--ok); }
-  #pubState.discarded { background:var(--fail); }
-  #pubReason { font-size:12px; margin:6px 0; }
-  #voterLog { font:11px ui-monospace, monospace; margin-top:6px; background:#f3f4f6; padding:6px;
-              border-radius:4px; white-space:pre-wrap; max-height:120px; overflow:auto; }
-  /* system / failure handling */
-  #sysState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
-              color:#fff; background:var(--ok); }
-  #sysState.suspended { background:var(--fail); }
-  #sysLog { font:11px ui-monospace, monospace; margin-top:6px; max-height:140px; overflow:auto;
-            white-space:pre-wrap; color:var(--muted); }
-  #sysLog .latest { color:var(--text); }
-  section.suspended { border-color:var(--fail); box-shadow:0 0 0 2px #fbd5d5; }
-  #resetBtn { font:inherit; font-size:12px; padding:3px 10px; border:1px solid var(--fail); border-radius:4px;
-              color:var(--fail); background:#fff; cursor:pointer; }
-  #resetBtn:disabled { opacity:.4; cursor:default; }
-  .tcase { border:1px solid var(--line); border-radius:5px; padding:8px; margin-bottom:6px; }
-  .tcase.active { border-color:var(--chosen); background:#f8faff; }
-  .tcase-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-  .tcase-head small { color:var(--muted); font-family:ui-monospace, monospace; }
-  .tcase p { margin:4px 0 0; color:var(--muted); font-size:11px; }
-  .tcase button { font:inherit; font-size:12px; padding:3px 10px; border:0; border-radius:4px; color:#fff;
-                  background:var(--fail); cursor:pointer; }
-  .tcase button.end { background:#666; margin-right:4px; }
-  .tcase button:disabled { opacity:.4; cursor:default; }
-  #testPhase { font-weight:600; font-size:12px; margin:8px 0 4px; }
-  #testLog { font:11px ui-monospace, monospace; margin-top:6px; white-space:pre-wrap; }
-  .meter { height:6px; background:#eef0f3; border-radius:3px; overflow:hidden; margin:4px 0; }
-  .meter div { height:100%; background:var(--run); transition:width .9s linear; }
-  label.loop { font-size:12px; display:flex; align-items:center; gap:3px; cursor:pointer; }
-  #voterState.discarded { background:var(--fail); }
-  /* dispatcher rule check */
-  #ruleState { display:inline-block; font-weight:600; font-size:12px; padding:2px 8px; border-radius:10px;
-               color:#fff; background:var(--muted); }
-  #ruleState.checking { background:var(--run); } #ruleState.passed { background:var(--ok); }
-  #ruleState.failed, #ruleState.discarded { background:var(--fail); }
-  #ruleReason { font-size:12px; margin:6px 0; }
-  table.pairs td.ok { color:var(--ok); } table.pairs td.bad { color:var(--fail); font-weight:600; }
-  table.pairs tr.pending td { color:#b8bec9; } table.pairs tr.fail td { background:#fde8e8; }
-  table.pairs tr.latest td { background:#fff4e0; }
-  #ruleLog { font:11px ui-monospace, monospace; margin-top:6px; background:#f3f4f6; padding:6px;
-             border-radius:4px; white-space:pre-wrap; max-height:100px; overflow:auto; }
-  #ruleSetBox { margin-top:6px; font-size:11px; color:var(--muted); }
-  #ruleSet { font:11px ui-monospace, monospace; margin-top:4px; }
+  /* voter: one card per worker with its task set, graded by the voter */
+  .legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:var(--muted); margin:0 0 10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .wgrid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+  .wcard { border:1px solid var(--line); border-radius:6px; padding:8px 10px; min-width:0; font-size:13px; }
+  .wcard.pending { border-style:dashed; color:var(--muted); }
+  .wcard.dissent { border-color:#f1b4b4; }
+  .wcard-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-weight:600; }
+  .wcard-head small { font-weight:normal; color:var(--muted); }
+  .wcard-head small.good { color:var(--ok); } .wcard-head small.bad { color:var(--fail); font-weight:600; }
+  .wtask { padding:3px 0; border-top:1px solid var(--soft); }
+  .wtask:first-of-type { border-top:0; }
+  .tline { font-family:var(--mono); font-size:12px; padding:1px 6px; border-radius:4px; overflow-wrap:anywhere; }
+  .tline .id { color:var(--muted); margin-right:4px; }
+  .tline .g { color:var(--muted); }
+  .lp { display:flex; flex-wrap:wrap; column-gap:8px; align-items:baseline;
+        margin:1px 0 1px 8px; padding:0 6px; border-radius:4px; font-size:12px; }
+  .lp .n { flex:0 0 6.8em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lp .v { font-family:var(--mono); white-space:nowrap; }
+  .wcard details .lp .v { white-space:normal; }
+  .lp .d { margin-left:auto; font-family:var(--mono); font-size:11px; color:var(--muted); white-space:nowrap; }
+  .sel { background:var(--ok-bg); }
+  .tline.sel, .lp.sel .v, .lp.sel .d { color:var(--ok); }
+  .lp.sel .v { font-weight:600; }
+  .out { background:var(--fail-bg); }
+  .tline.out, .lp.out .v, .lp.out .d { color:var(--fail); }
   .noplan { color:var(--fail); font-weight:600; }
+  .wcard details summary { margin-top:6px; }
+  .wcard details .lp { margin-left:0; }
 
-  .controls { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
-  button.run { font:inherit; padding:5px 12px; border:0; border-radius:4px; background:var(--chosen); color:#fff; cursor:pointer; }
-  button.run:disabled { opacity:.5; cursor:default; }
+  /* rule check */
+  table.pairs { width:100%; border-collapse:collapse; font-size:13px; }
+  table.pairs td { padding:4px 4px; border-top:1px solid var(--soft); vertical-align:top; }
+  table.pairs td:first-child { color:var(--muted); font:12px var(--mono); white-space:nowrap; width:1%; }
+  table.pairs td.pair { font-family:var(--mono); font-size:12px; }
+  table.pairs td.mark { text-align:right; white-space:nowrap; width:1%; }
+  table.pairs td.ok { color:var(--ok); } table.pairs td.bad { color:var(--fail); font-weight:600; }
+  table.pairs tr.pending td { color:#b8bec9; } table.pairs tr.fail td { background:var(--fail-bg); }
+  table.pairs tr.latest td { background:var(--run-bg); }
+  #ruleSet { font:12px var(--mono); margin-top:4px; color:var(--muted); }
+
+  /* published plan */
+  ol.plan { margin:0; padding:0; list-style:none; }
+  ol.plan li { display:grid; grid-template-columns:2.6em minmax(0, 1fr); padding:4px 0; border-top:1px solid var(--soft); }
+  ol.plan li:first-child { border-top:0; }
+  ol.plan .id { font:600 12px var(--mono); color:var(--muted); padding-top:1px; }
+  ol.plan .t { font:12px var(--mono); }
+  ol.plan .l { display:block; color:#7c5e10; font-size:12px; overflow-wrap:anywhere; }
+
+  /* global state */
+  #init { columns:2 320px; column-gap:28px; font:12px var(--mono); }
+  .srow { display:grid; grid-template-columns:11em minmax(0, 1fr); gap:8px; padding:3px 4px;
+          border-top:1px solid var(--soft); break-inside:avoid; }
+  .srow .k { color:var(--muted); }
+
+  @media (max-width: 1250px) { .row { grid-template-columns:minmax(0, 1fr); } }
+  @media (max-width: 1100px) { .wgrid { grid-template-columns:minmax(0, 1fr); } }
+  @media (max-width: 900px)  { main { grid-template-columns:minmax(0, 1fr); } #flow { flex-wrap:wrap; gap:6px; } .farrow { display:none; } }
 </style>
 </head>
 <body>
-<header><h1>SEAD HTN &nbsp;<code id="mission"></code></h1>
+<header>
+  <h1>SEAD HTN</h1>
+  <code id="mission"></code>
   <div class="modes">
+    <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
     <a id="sysLink" href="/system" target="_blank" title="live architecture diagram">system diagram ↗</a>
     <a id="replayLink" href="/replay" target="_blank" title="step through recorded runs">replay ↗</a>
-    <span id="demoBanner" title="artificial delays to make each step visible; not real timings">DEMO MODE · ARTIFICIAL DELAYS</span>
-    <button id="resetBtn" class="live-only" title="clear test-case faults, restart every component with empty state, clear the UI state and the replay recordings">reset system</button>
     <label class="live-only" title="slow motion: staggered task sets, task-by-task voting and rule check">
       <input type="checkbox" id="cfgDemo"> demo mode</label>
+    <button id="resetBtn" class="live-only" title="clear test-case faults, restart every component with empty state, clear the UI state and the replay recordings">reset system</button>
   </div>
 </header>
+
+<div id="flow"></div>
+
 <main>
   <div class="col">
     <section id="sysSection"><h2>System</h2>
-      <span id="sysState">-</span>
+      <span id="sysState" class="pill">-</span>
       <div id="sysLog"></div>
-    </section>
-    <section><h2>Workers (MQTT)</h2><table id="workers"></table></section>
-    <section id="testSection"><h2>Test cases</h2>
-      <div id="testList"></div>
-      <div id="testRun">
-        <div id="testPhase"></div>
-        <div id="testMeter"></div>
-        <div id="testLog"></div>
-      </div>
+      <table id="workers"></table>
     </section>
     <section><h2>Dispatcher</h2>
       <div class="disp-head">
@@ -201,42 +243,55 @@
       <div id="dispMsg"></div>
       <ol class="disp" id="dispList"></ol>
     </section>
-    <section><h2>Scenarios</h2><div id="scenarios" class="live-only"></div></section>
-    <section><h2>Global state <span class="info">initial state, from the dispatcher</span></h2>
-      <table id="init"></table></section>
-    <section><h2>Local state <span class="track" id="localLabel"></span>
-      <span class="info">own sensors</span></h2><table id="local"></table></section>
+    <section><h2>Scenarios <span class="info">run one on the cluster</span></h2>
+      <div id="scenarios" class="live-only"></div></section>
+    <section id="testSection"><h2>Test cases</h2>
+      <div id="testList"></div>
+      <div id="testRun">
+        <div id="testPhase"></div>
+        <div id="testMeter"></div>
+        <div id="testLog"></div>
+      </div>
+    </section>
   </div>
+
   <div class="col">
-    <section><h2>HTN &amp; decomposition <span class="track" id="trackLabel"></span>
-      <span class="info" id="treeInfo"></span></h2><div class="tree" id="tree"></div></section>
+    <section><h2>HTN decomposition <span class="track" id="trackLabel"></span>
+      <span class="info" id="treeInfo"></span></h2>
+      <div class="tree" id="tree"></div>
+      <div class="tree-legend">Primitive tasks: global parameters in grey, <span class="l">local parameters (own sensors)</span> below.</div>
+    </section>
+
+    <section id="voterSection">
+      <h2>Voter <span class="info" id="voterOnline"></span></h2>
+      <div class="status-line"><span id="voterState" class="pill">-</span><span id="voterReason" class="reason"></span></div>
+      <div class="legend">
+        <span><i style="background:var(--ok-bg);border:1px solid var(--ok)"></i>used in the final plan (x_med)</span>
+        <span><i style="background:#fff;border:1px solid var(--line)"></i>accepted, d ≤ ε (value of another worker used)</span>
+        <span><i style="background:var(--fail-bg);border:1px solid var(--fail)"></i>outvoted</span>
+      </div>
+      <div class="wgrid" id="voterCards"></div>
+      <details id="voterLogBox"><summary>voter log</summary><div id="voterLog" class="log"></div></details>
+    </section>
+
     <div class="row">
-    <section><h2>Task plan <span class="track" id="planLabel"></span></h2><div id="plan"></div></section>
-    <div class="col">
-    <section>
-      <h2>Voter</h2>
-      <div><span id="voterState">-</span><span id="voterOnline"></span></div>
-      <div id="voterReason"></div>
-      <div class="chips" id="voterChips"></div>
-      <div id="voterTable"></div>
-      <div id="voterLog"></div>
-    </section>
-    <section>
-      <h2>Dispatcher rule check</h2>
-      <div><span id="ruleState">-</span></div>
-      <div id="ruleReason"></div>
-      <div id="rulePairs"></div>
-      <div id="ruleLog"></div>
-      <details id="ruleSetBox"><summary>rule set (allowed A → B)</summary><div id="ruleSet"></div></details>
-    </section>
+      <section>
+        <h2>Rule check <span class="info">dispatcher</span></h2>
+        <div class="status-line"><span id="ruleState" class="pill">-</span></div>
+        <div id="ruleReason" class="muted" style="font-size:13px;margin-bottom:6px"></div>
+        <div id="rulePairs"></div>
+        <details id="ruleLogBox"><summary>rule check log</summary><div id="ruleLog" class="log"></div></details>
+        <details id="ruleSetBox"><summary>rule set (allowed A → B)</summary><div id="ruleSet"></div></details>
+      </section>
+      <section>
+        <h2>Published task plan <span class="info">→ actuators</span></h2>
+        <div class="status-line"><span id="pubState" class="pill">-</span><span id="pubReason" class="reason"></span></div>
+        <div id="published"></div>
+      </section>
     </div>
-    <section>
-      <h2>Published task plan <span class="info">dispatcher → actuators (black box)</span></h2>
-      <div><span id="pubState">-</span></div>
-      <div id="pubReason"></div>
-      <div id="published"></div>
-    </section>
-    </div>
+
+    <section><h2>Global state <span class="info">initial state from the dispatcher, identical at every worker</span></h2>
+      <div id="init"></div></section>
   </div>
 </main>
 
@@ -247,30 +302,50 @@ const $ = id => document.getElementById(id);
 const REPLAY = !!window.REPLAY;
 const api = p => REPLAY ? p + (p.includes('?') ? '&' : '?') + 'replay=1' : p;
 let scenarios = [], current = null, source = null;
+// parameter names of the primitive tasks and the local parameters (params.py)
+let PARAMS = {actions: {}, local: {}};
 
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tid = i => `T${String(i).padStart(2, '0')}`;
+const num = x => Number(x).toFixed(1);
+const pretty = name => name.replace(/_/g, ' ');
 // a parameter value: a position [x, y] as (x, y)
-const fmtArg = v => Array.isArray(v) ? `(${v.join(', ')})` : String(v);
+const fmtArg = v => Array.isArray(v) ? `(${v.map(num).join(', ')})` : String(v);
 const fmtTask = t => `${t[0]}(${t.slice(1).map(fmtArg).join(', ')})`;
-const UNIT = {position: 'm', heading: '°', airspeed: 'kn'};
-const fmtLocal = (name, v) => Array.isArray(v) ? `(${v.map(x => x.toFixed(1)).join(', ')})`
-                                               : `${Number(v).toFixed(1)} ${UNIT[name] || ''}`;
-const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+// a local value with its unit: 73.6°, 96.1 kn, (1206.9, 853.0) m
+function fmtLocal(name, v) {
+  const u = (PARAMS.local[name] || {}).unit || '';
+  const s = Array.isArray(v) ? `(${v.map(num).join(', ')})` : num(v);
+  return u === '°' ? s + '°' : u ? `${s} ${u}` : s;
+}
+const isLocal = name => name in PARAMS.local;
+// the arguments of a primitive task, split by scope: {g: [...], l: [[name, value], ...]}
+function splitArgs(action, args) {
+  const names = PARAMS.actions[action] || [];
+  const g = [], l = [];
+  args.forEach((v, i) => (names[i] && isLocal(names[i]) ? l.push([names[i], v]) : g.push(v)));
+  return {g, l};
+}
+const localText = l => l.map(([n, v]) => fmtLocal(n, v)).join(' · ');
 
 function stateTable(el, state) {
   el.innerHTML = Object.entries(state).map(([k, v]) => {
-    const val = Object.entries(v).map(([a, b]) => `${a}: ${fmtArg(b)}`).join(', ');
-    return `<tr><td>${k}</td><td>${esc(val)}</td></tr>`;
+    const val = Object.entries(v).map(([a, b]) => b === true ? `<span>${esc(a)}</span>`
+              : b === false ? '' : `${esc(a)}: ${esc(fmtArg(b))}`).filter(Boolean).join(', ');
+    return `<div class="srow"><span class="k">${esc(k)}</span><span>${val || '<span class="muted">–</span>'}</span></div>`;
   }).join('');
 }
 
 function renderNode(n) {
   if (n.type === 'action') {
-    const step = n.step !== undefined ? `<span class="step">T${String(n.step).padStart(2, '0')}</span>` : '';
+    const step = n.step !== undefined ? `<span class="step">${tid(n.step)}</span>` : '';
     const attr = n.step !== undefined ? ` data-step="${n.step}"` : '';
-    const args = n.args.length ? `<small>${esc(n.args.map(fmtArg).join(', '))}</small>` : '';
+    const {g, l} = splitArgs(n.name, n.args);
+    const args = (g.length ? `<span class="g">${esc(g.map(fmtArg).join(', '))}</span>` : '') +
+                 (l.length ? `<span class="l">${esc(localText(l))}</span>` : '');
     return `<li><span class="node action"${attr}>${step}${esc(n.name)}${args}</span></li>`;
   }
-  const args = n.args.length ? `<small>${esc(n.args.join(', '))}</small>` : '';
+  const args = n.args.length ? `<span class="g">${esc(n.args.join(', '))}</span>` : '';
   const methods = n.methods.map(m => `
     <li class="m-${m.status}">
       <span class="node method">${esc(m.name)}<span class="pre">[${esc(m.pre)}]</span>
@@ -280,9 +355,9 @@ function renderNode(n) {
   return `<li><span class="node task">${esc(n.name)}${args}</span><ul>${methods}</ul></li>`;
 }
 
-// The tree, task set and local state live-track one worker (worker-1 by
-// default): /api/live pushes its plans ("plan"), whether the input task came
-// from the dispatcher or from a scenario run here, and the voter's
+// The tree live-tracks one worker (worker-1 by default): /api/live pushes its
+// plans ("plan"), whether the input task came from the dispatcher or from a
+// scenario run here, every worker's task set ("taskset"), the voter's
 // comparison ("vote"), the rule check ("rule") and the plan published to the
 // actuators ("published").
 let view = null;            // request currently shown
@@ -293,6 +368,15 @@ function highlightScenario(key) {
   document.querySelectorAll('.scenario').forEach(b => b.classList.toggle('active', b.dataset.key === key));
 }
 
+// zoom the tree out (down to 70 %) so that it fits the width of its panel
+function fitTree() {
+  const el = $('tree');
+  el.style.zoom = 1;
+  const w = el.scrollWidth, avail = el.clientWidth;
+  if (w > avail) el.style.zoom = Math.max(0.7, avail / w);
+}
+addEventListener('resize', fitTree);
+
 function placeholder(msg) {
   $('tree').innerHTML = `<p class="placeholder">${esc(msg)}</p>`;
 }
@@ -300,97 +384,160 @@ function placeholder(msg) {
 function render(v) {
   view = v;
   highlightScenario(v.scenario);
-  const src = v.source === 'dispatcher' ? 'dispatcher' : v.source === 'web' ? 'run from UI' : (v.source || '?');
-  $('treeInfo').textContent = `${src} · ${v.request_id}` +
+  const src = v.source === 'dispatcher' ? 'from the dispatcher' : v.source === 'web' ? 'run from UI' : (v.source || '?');
+  $('treeInfo').textContent = `${v.title} · ${src} · ${v.request_id}` +
                               (v.planning_ms != null ? ` · planned in ${v.planning_ms} ms` : '');
   $('mission').textContent = v.mission.map(fmtTask).join(', ');
   stateTable($('init'), v.state);
-  $('localLabel').textContent = `${v.worker_id}`;
-  $('local').innerHTML = Object.entries(v.local_state || {}).map(([k, d]) =>
-    `<tr><td>${esc(k)}</td><td>${Object.entries(d).map(([a, b]) => `${esc(a)}: ${esc(fmtLocal(k, b))}`).join(', ')}</td></tr>`).join('');
-  $('tree').innerHTML = `<ul>${v.tree.map(renderNode).join('')}</ul>`;
-  // the tracked worker's task set: global parameters (exact vote) and local
-  // parameters (own sensors, inexact vote) marked
-  $('planLabel').textContent = `${v.worker_id}'s task set`;
-  $('plan').innerHTML = v.success
-    ? `<ol class="plan">${v.tasks.map(t => `<li><b>${t.task_id}</b> ${esc(t.name)}(${t.params.map(p =>
-         p.scope === 'local'
-           ? `<span class="local" title="local parameter: own sensors, voted inexactly">${esc(p.name)}=${esc(fmtLocal(p.name, p.value))}</span>`
-           : `<span title="global parameter: voted exactly">${esc(fmtArg(p.value))}</span>`).join(', ')})</li>`).join('')}</ol>
-       <small class="scope"><span class="local">blue</span>: local parameters (own sensors, inexact vote);
-       others global (exact vote)</small>`
-    : `<div class="noplan">No plan found</div>`;
+  $('tree').innerHTML = v.tree.length ? `<ul>${v.tree.map(renderNode).join('')}</ul>`
+                                      : '<p class="placeholder">no decomposition</p>';
+  fitTree();
+  document.querySelectorAll('#dispList li').forEach(li => li.classList.toggle('shown', li.dataset.request === v.request_id));
   renderVote(v.vote, v.request_id);
   renderRule(v.rule_check, v.request_id);
   renderPublished();
 }
 
+// Overview of the cycle for the shown request: input -> planning -> voter ->
+// rule check -> actuators
+const VOTE_SHORT = {waiting: 'waiting (sync2)', receiving: 'receiving', checking: 'voting…',
+                    confirmed: 'verified', rejected: 'rejected', no_plan: 'agreed: no plan',
+                    discarded: 'discarded', incomplete: 'incomplete'};
+const RULE_SHORT = {checking: 'checking…', passed: 'passed', failed: 'failed', discarded: 'aborted'};
+
+function renderFlow() {
+  const step = (name, text, cls) =>
+    `<div class="fstep ${cls || ''}"><b>${name}</b><span title="${esc(text)}">${esc(text)}</span></div>`;
+  if (!view) {
+    $('flow').innerHTML = step('Dispatcher', 'no input task yet') + '<span class="farrow">→</span>' +
+      step('Workers', '–') + '<span class="farrow">→</span>' + step('Voter', '–') +
+      '<span class="farrow">→</span>' + step('Rule check', '–') + '<span class="farrow">→</span>' + step('Actuators', '–');
+    return;
+  }
+  const local = view.worker_id === 'local';
+  const vote = view.vote, rc = view.rule_check;
+  const expected = (vote && vote.expected) || view.expected || [];
+  const ts = view.tasksets || {};
+  const got = vote ? vote.received.length : Object.keys(ts).length;
+  const found = Object.values(ts).filter(t => t.success).length;
+  const vs = vote ? vote.state : null;
+  const vcls = {confirmed: 'ok', rejected: 'fail', discarded: 'fail', incomplete: 'fail', no_plan: 'fail'}[vs] || (vs ? 'run' : '');
+  const rs = rc ? rc.state : null;
+  const rcls = {passed: 'ok', failed: 'fail', discarded: 'fail', checking: 'run'}[rs] || '';
+  const pub = view.published;
+  const stop = ['rejected', 'no_plan', 'discarded', 'incomplete'].includes(vs) || ['failed', 'discarded'].includes(rs);
+  $('flow').innerHTML = [
+    step('Dispatcher', view.title, 'ok'),
+    step('Workers', local ? `${tracked} (local mode)` :
+         `${got}/${expected.length} task sets` + (got && found < got ? ` · ${got - found} without plan` : ''),
+         local ? '' : expected.length && got >= expected.length ? 'ok' : 'run'),
+    step('Voter', local ? 'not used' : vs ? VOTE_SHORT[vs] || vs : 'waiting', local ? '' : vcls || 'run'),
+    step('Rule check', local ? 'not used' : rs ? RULE_SHORT[rs] || rs : stop ? 'skipped' : 'waiting',
+         local ? '' : rcls || (stop ? '' : 'run')),
+    step('Actuators', local ? 'not used' : pub ? `published · ${pub.plan.length} tasks` : stop ? 'not published' : 'waiting',
+         local ? '' : pub ? 'ok' : stop ? 'fail' : 'run'),
+  ].join('<span class="farrow">→</span>');
+}
+
 // the plan the dispatcher published to the actuators, or why there is none
 function renderPublished() {
+  renderFlow();
   if (!view) return;
   const pub = view.published, vote = view.vote ? view.vote.state : null;
   const rc = view.rule_check ? view.rule_check.state : null;
   let state = 'waiting', text = 'waiting for the voter and the rule check';
-  if (pub) { state = 'published'; text = `published at ${new Date(pub.ts * 1000).toLocaleTimeString()}`; }
-  else if (vote === 'rejected') { state = 'discarded'; text = `voter rejected the plan: ${view.vote.reason}`; }
+  if (pub) { state = 'published'; text = `at ${new Date(pub.ts * 1000).toLocaleTimeString()}`; }
+  else if (vote === 'rejected') { state = 'discarded'; text = `voter rejected the plan`; }
   else if (vote === 'no_plan') { state = 'discarded'; text = 'no plan exists: nothing to publish'; }
   else if (vote === 'discarded' || rc === 'discarded') { state = 'discarded'; text = 'cycle aborted by a node failure'; }
   else if (rc === 'failed') { state = 'discarded'; text = 'rule check failed: plan discarded'; }
-  else if (vote === 'confirmed') text = 'final plan with the dispatcher: rule check';
+  else if (vote === 'confirmed') text = 'final plan at the dispatcher: rule check';
   else if (view.worker_id === 'local') { state = ''; text = 'local mode: no voter, no dispatcher'; }
-  $('pubState').className = state;
+  $('pubState').className = 'pill ' + state;
   $('pubState').textContent = {waiting: 'waiting', published: 'published', discarded: 'not published', '': '-'}[state];
   $('pubReason').textContent = text;
-  $('published').innerHTML = pub ? `<ol class="plan">${pub.plan.map((t, i) =>
-    `<li><b>T${String(i).padStart(2, '0')}</b> ${esc(fmtTask(t))}</li>`).join('')}</ol>` : '';
+  $('published').innerHTML = pub ? `<ol class="plan">${pub.plan.map((t, i) => {
+    const {g, l} = splitArgs(t[0], t.slice(1));
+    return `<li><span class="id">${tid(i)}</span><span class="t">${esc(t[0])}(${esc(g.map(fmtArg).join(', '))})` +
+           (l.length ? `<span class="l">${esc(localText(l))}</span>` : '') + '</span></li>';
+  }).join('')}</ol>` : '';
 }
 
 // voter state for the shown request: waiting -> receiving -> confirmed | rejected | no_plan
 const VOTE_LABEL = {checking: 'checking task by task', discarded: 'task sets discarded (node failure)',
                     waiting: 'waiting for task sets (sync2)', receiving: 'receiving task sets',
                     confirmed: 'verified: final plan sent to the dispatcher', rejected: 'plan rejected',
-                    no_plan: 'agreed: no plan'};
+                    no_plan: 'agreed: no plan', incomplete: 'incomplete'};
 
 function renderVote(vote, requestId) {
-  if (!vote) {
-    $('voterState').className = ''; $('voterState').textContent = 'no voter data';
-    $('voterReason').textContent = ''; $('voterChips').innerHTML = '';
-    $('voterTable').innerHTML = ''; $('voterLog').textContent = '';
-    return;
-  }
-  if (!view || vote.request_id !== (requestId || view.request_id)) return;
-  const n = vote.expected.length;
-  $('voterState').className = vote.state;
-  $('voterState').textContent = VOTE_LABEL[vote.state] +
-    (vote.state === 'receiving' ? ` ${vote.received.length}/${n}` : '');
-  $('voterReason').textContent = vote.reason || '';
-  $('voterChips').innerHTML = vote.expected.map(w =>
-    `<span class="chip ${vote.received.includes(w) ? 'got' : ''}">${vote.received.includes(w) ? '✓' : '…'} ${esc(w)}</span>`).join('');
-  // per task: task name and global parameters (exact, ✓ = in the majority);
-  // below it every local parameter: each worker's value and its distance d to
-  // the reference x_med (bold), accepted if d <= eps; last column: x_med
-  $('voterTable').innerHTML = vote.tasks && vote.tasks.length ? `<table class="votes">
-    <tr><th>task</th>${vote.expected.map(w => `<th>${esc(w)}</th>`).join('')}<th>x_med</th></tr>
-    ${vote.tasks.map((t, i) => {
-      const latest = vote.state === 'checking' && i === vote.tasks.length - 1 ? 'latest' : '';
-      const head = `<tr class="${latest}"><td>${t.end ? '(end)' : `${t.task_id} ${esc(t.name || '?')}`}</td>${vote.expected.map(w => {
-          const cls = t.agree.includes(w) ? (t.end ? 'end' : 'agree') : 'dissent';
-          return `<td class="${cls}" title="${esc(t.votes[w])}">${t.agree.includes(w) ? '✓' : '✗'}</td>`;
-        }).join('')}<td>${t.ok ? '✓' : '✗ not verified'}</td></tr>`;
-      const lps = (t.locals || []).map(lp => `<tr class="lp"><td>&nbsp;↳ ${esc(lp.name)} (ε ${lp.eps} ${esc(lp.unit)})</td>${vote.expected.map(w => {
-          if (lp.values[w] === undefined) return '<td>—</td>';
-          const ok = lp.accepted.includes(w), ref = w === lp.ref_worker;
-          return `<td class="${ok ? 'agree' : 'dissent'}" title="d = ${lp.dist[w]} ${esc(lp.unit)}"><span class="${ref ? 'ref' : ''}">${esc(fmtLocal(lp.name, lp.values[w]))}</span>${ref ? '' : ` d=${lp.dist[w]}`}</td>`;
-        }).join('')}<td class="ref">${esc(fmtLocal(lp.name, lp.x_med))}</td></tr>`).join('');
-      return head + lps;
-    }).join('')}</table>` : '';
-  const t0 = vote.history.length ? vote.history[0].ts : 0;
-  $('voterLog').textContent = vote.history.map(h =>
+  if (!view || (vote && vote.request_id !== (requestId || view.request_id))) return;
+  const st = vote ? vote.state : null;
+  $('voterState').className = 'pill ' + (st || '');
+  $('voterState').textContent = vote
+    ? (VOTE_LABEL[vote.state] || vote.state) + (st === 'receiving' ? ` ${vote.received.length}/${vote.expected.length}` : '')
+    : (view.worker_id === 'local' ? 'local mode: no voter' : 'no voter data');
+  $('voterReason').textContent = (vote && vote.reason) || '';
+  const workers = (vote && vote.expected) || view.expected || Object.keys(view.tasksets || {});
+  $('voterCards').innerHTML = workers.map(w => workerCard(w, (view.tasksets || {})[w], vote)).join('');
+  const hist = vote ? vote.history : [];
+  const t0 = hist.length ? hist[0].ts : 0;
+  $('voterLog').textContent = hist.map(h =>
     `+${((h.ts - t0) * 1000).toFixed(1).padStart(7)} ms  ${h.event}: ${h.message}`).join('\n');
+  renderFlow();
+}
+
+// One worker's task set, graded by the voter's comparison (vote.tasks[i]
+// belongs to position i of every task set):
+//   task line  green: name and global parameters in the exact majority and
+//              used in the final plan; red: not in the majority
+//   local      green: this worker's value is x_med, used in the final plan;
+//              plain: accepted (d <= eps), another worker's value used;
+//              red: outvoted (d > eps)
+// Green only if the plan was verified: a rejected plan has no final plan.
+function workerCard(w, ts, vote) {
+  const got = vote ? vote.received.includes(w) : !!ts;
+  const vt = (vote && vote.tasks) || [];
+  const final = vote && vote.state === 'confirmed';
+  const outvoted = vt.some(t => t.dissent.includes(w));
+  const status = !got ? '<small>waiting for its task set…</small>'
+               : outvoted ? '<small class="bad">outvoted</small>'
+               : vt.length ? '<small class="good">✓ in the majority</small>' : '<small>✓ received</small>';
+  const head = `<div class="wcard-head"><span>${esc(w)}</span>${status}</div>`;
+  if (!ts) return `<div class="wcard pending">${head}</div>`;
+  if (!ts.success) return `<div class="wcard">${head}<div class="noplan">no plan found</div></div>`;
+  const rows = ts.tasks.map((t, i) => {
+    const v = vt[i];
+    const same = v ? (v.same || v.agree) : null;
+    const tcls = !v ? '' : !same.includes(w) ? 'out' : final ? 'sel' : '';
+    const globals = t.params.filter(p => p.scope === 'global').map(p => fmtArg(p.value)).join(', ');
+    const locals = t.params.filter(p => p.scope === 'local').map(p => {
+      const lp = v ? (v.locals || []).find(l => l.name === p.name) : null;
+      let cls = '', d = '';
+      if (lp && lp.dist[w] !== undefined) {
+        const used = lp.ref_worker === w;
+        cls = !lp.accepted.includes(w) ? 'out' : (final && used ? 'sel' : '');
+        const u = lp.unit === '°' ? '°' : ` ${lp.unit}`;
+        d = used ? 'x_med' : `d ${num(lp.dist[w])}${u}${lp.accepted.includes(w) ? '' : ` > ε ${lp.eps}`}`;
+      }
+      const tip = lp ? `ε = ${lp.eps} ${lp.unit}` : '';
+      return `<div class="lp ${cls}" title="${esc(tip)}"><span class="n">${esc(pretty(p.name))}</span>` +
+             `<span class="v">${esc(fmtLocal(p.name, p.value))}</span><span class="d">${d}</span></div>`;
+    }).join('');
+    return `<div class="wtask"><div class="tline ${tcls}"><span class="id">${esc(t.task_id)}</span>` +
+           `${esc(t.name)}<span class="g">(${esc(globals)})</span></div>${locals}</div>`;
+  });
+  // positions where the majority's plan goes on but this worker's has ended
+  vt.slice(ts.tasks.length).forEach(v => rows.push(
+    `<div class="wtask"><div class="tline ${v.end ? '' : 'out'}"><span class="id">${esc(v.task_id)}</span>(plan ended)</div></div>`));
+  const sensors = Object.entries(ts.local_state || {}).map(([k, d]) =>
+    `<div class="lp"><span class="n">${esc(pretty(k))}</span><span class="v">${Object.entries(d).map(([a, b]) =>
+      `${esc(a)}: ${esc(fmtLocal(k, b))}`).join(', ')}</span><span></span></div>`).join('');
+  return `<div class="wcard ${outvoted ? 'dissent' : ''}">${head}${rows.join('')}` +
+         (sensors ? `<details><summary>sensor readings (local state)</summary>${sensors}</details>` : '') + '</div>';
 }
 
 // dispatcher rule check for the shown request
-const RULE_LABEL = {checking: 'checking task pairs', passed: 'rules passed: plan forwarded to the actuators',
+const RULE_LABEL = {checking: 'checking task pairs', passed: 'passed: plan forwarded to the actuators',
                     failed: 'rule violated: plan discarded', discarded: 'aborted (node failure)'};
 let ruleSet = null;
 
@@ -401,39 +548,41 @@ function renderRuleSet(pairs) {
     '<br><i>any other pair fails</i>';
 }
 
+const pairRow = (cls, i, a, b, mark, mcls) =>
+  `<tr class="${cls}"><td>${tid(i)}→${tid(i + 1)}</td><td class="pair">${esc(a)} → ${esc(b)}</td>` +
+  `<td class="mark ${mcls || ''}">${mark}</td></tr>`;
+
 function renderRule(rc, requestId) {
   if (!view || (rc && rc.request_id !== (requestId || view.request_id))) return;
   if (!rc) {
-    const v = view.vote ? view.vote.state : null;
-    $('ruleState').className = ''; $('ruleReason').textContent = '';
-    $('ruleState').textContent = 'waiting for the final plan from the voter';
+    $('ruleState').className = 'pill'; $('ruleReason').textContent = '';
+    $('ruleState').textContent = 'waiting for the final plan';
     $('ruleLog').textContent = '';
     // show the pairs that will be checked, greyed out
     const plan = view.plan || [];
     $('rulePairs').innerHTML = plan.length > 1 ? `<table class="pairs">${plan.slice(1).map((b, i) =>
-      `<tr class="pending"><td>T${String(i).padStart(2, '0')}→T${String(i + 1).padStart(2, '0')}</td>
-       <td>${esc(plan[i][0])} → ${esc(b[0])}</td><td></td></tr>`).join('')}</table>` : '';
+      pairRow('pending', i, plan[i][0], b[0], '')).join('')}</table>` : '';
+    renderFlow();
     return;
   }
-  $('ruleState').className = rc.state;
+  $('ruleState').className = 'pill ' + rc.state;
   $('ruleState').textContent = RULE_LABEL[rc.state] || rc.state;
   const last = rc.history[rc.history.length - 1];
-  $('ruleReason').textContent = ['passed', 'failed', 'discarded'].includes(rc.state) ? last.message : '';
+  $('ruleReason').textContent = ['passed', 'failed', 'discarded'].includes(rc.state) && last ? last.message : '';
   const plan = rc.plan;
   const rows = [];
   for (let i = 0; i < plan.length - 1; i++) {
     const r = rc.pairs[i];
     const cls = !r ? 'pending' : !r.pass ? 'fail' : (rc.state === 'checking' && i === rc.pairs.length - 1 ? 'latest' : '');
-    const mark = !r ? (['failed', 'discarded'].includes(rc.state) ? 'not checked' : '') : r.pass ? '✓ pass' : '✗ FAIL';
-    rows.push(`<tr class="${cls}"><td>T${String(i).padStart(2, '0')}→T${String(i + 1).padStart(2, '0')}</td>
-      <td>${esc(plan[i][0])} → ${esc(plan[i + 1][0])}</td>
-      <td class="${r ? (r.pass ? 'ok' : 'bad') : ''}">${mark}</td></tr>`);
+    const mark = !r ? (['failed', 'discarded'].includes(rc.state) ? 'not checked' : '') : r.pass ? '✓' : '✗ fail';
+    rows.push(pairRow(cls, i, plan[i][0], plan[i + 1][0], mark, r ? (r.pass ? 'ok' : 'bad') : ''));
   }
   $('rulePairs').innerHTML = rows.length ? `<table class="pairs">${rows.join('')}</table>`
-                                         : '<small>single task: no pairs to check</small>';
+                                         : '<small class="muted">single task: no pairs to check</small>';
   const t0 = rc.history.length ? rc.history[0].ts : 0;
   $('ruleLog').textContent = rc.history.map(h =>
     `+${((h.ts - t0) * 1000).toFixed(0).padStart(5)} ms  ${h.event}: ${h.message}`).join('\n');
+  renderFlow();
 }
 
 async function showRequest(requestId) {
@@ -480,6 +629,11 @@ function connectLive() {
   on('vote', vote => { if (view && vote.request_id === view.request_id) { view.vote = vote; renderVote(vote); renderRule(view.rule_check); renderPublished(); } });
   on('rule', rc => { if (view && rc.request_id === view.request_id) { view.rule_check = rc; renderRule(rc); renderPublished(); } });
   on('published', p => { if (view && p.request_id === view.request_id) { view.published = p; renderPublished(); } });
+  on('taskset', d => {
+    if (!view || d.request_id !== view.request_id) return;
+    view.tasksets = Object.assign({}, view.tasksets, {[d.worker_id]: d.entry});
+    renderVote(view.vote);
+  });
 }
 
 const DISP_COLORS = {running:'var(--chosen)', waiting:'var(--run)', finished:'var(--ok)',
@@ -489,7 +643,7 @@ const DISP_COLORS = {running:'var(--chosen)', waiting:'var(--run)', finished:'va
 function renderSystem(sys) {
   if (!sys) return;
   const susp = sys.state === 'suspended';
-  $('sysState').className = sys.state;
+  $('sysState').className = 'pill ' + (susp ? 'suspended' : 'ready');
   $('sysState').textContent = susp ? `SUSPENDED · node failure: ${sys.failed_node}` : 'ready';
   $('sysSection').classList.toggle('suspended', susp);
   const n = sys.log.length;
@@ -511,10 +665,10 @@ function renderTests(d) {
     $('testList').dataset.key = key;
     $('testList').innerHTML = t.cases.map(c => `
       <div class="tcase" data-case="${c.key}">
-        <div class="tcase-head"><b>${esc(c.title)} <small>· ${esc(c.worker)}</small></b>
-          <span>${c.can_end ? `<button class="live-only end" data-case="${c.key}" data-action="end">End</button>` : ''}
+        <div class="tcase-head"><b>${esc(c.title)}<small>${esc(c.worker)}</small></b>
+          <span class="btns">${c.can_end ? `<button class="live-only end" data-case="${c.key}" data-action="end">End</button>` : ''}
           <button class="live-only run" data-case="${c.key}" data-action="start">Run</button></span></div>
-        <p>${esc(c.description)}</p>
+        <details><summary>what it does</summary><p>${esc(c.description)}</p></details>
       </div>`).join('');
     document.querySelectorAll('#testList button').forEach(b => b.onclick = () => {
       b.disabled = true; runTest(b.dataset.case, b.dataset.action);
@@ -590,10 +744,12 @@ function renderDispatcher(d) {
     const resp = x ? Object.keys(st.responses[x.request_id] || {}).length : null;
     const verdict = x ? (st.votes || {})[x.request_id] : null;
     const rules = x ? (st.rules || {})[x.request_id] : null;
-    const cls = x ? (i === last && state === 'running' ? 'sent current' : 'sent') : '';
-    return `<li class="${cls}" data-key="${o.key}" data-request="${x ? x.request_id : ''}"><span>${i + 1}. ${esc(o.title)}</span>
-      <small>${x ? `${resp}/${n}` + (verdict ? ` · ${verdict}` : '') +
-        (rules ? ` · rules ${rules === 'passed' ? '✓' : rules === 'failed' ? '✗' : rules}` : '') : ''}</small></li>`;
+    const cls = (x ? (i === last && state === 'running' ? 'sent current' : 'sent') : '') +
+                (x && view && view.request_id === x.request_id ? ' shown' : '');
+    const info = x ? `${resp}/${n}` + (verdict ? ` · ${verdict}` : '') +
+                     (rules ? ` · ${rules === 'passed' ? '✓' : rules === 'failed' ? '✗' : rules}` : '') : '';
+    return `<li class="${cls}" data-key="${o.key}" data-request="${x ? x.request_id : ''}"
+              title="${x ? 'show this request' : 'not sent yet'}"><span>${i + 1}. ${esc(o.title)}</span><small>${esc(info)}</small></li>`;
   }).join('');
   document.querySelectorAll('#dispList li').forEach(li => li.onclick = () =>
     li.dataset.request ? showRequest(li.dataset.request) : null);
@@ -615,32 +771,33 @@ async function pollWorkers() {
 
 // the side panels, from /api/workers (live) or the replay state
 function renderPanels(d) {
-  {
-    renderDispatcher(d);
-    renderSystem(d.system);
-    renderConfig(d.config);
-    renderTests(d);
-    renderRuleSet(d.rule_set);
-    $('voterOnline').textContent = d.mqtt.enabled ? `voter ${d.voter || 'not seen'}` : 'voter needs MQTT';
-    if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
-    if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
-    if (!d.workers.length) { $('workers').innerHTML = '<tr><td>no workers yet</td></tr>'; return; }
-    $('workers').innerHTML = d.workers.map(w => {
-      const state = w.monitor === 'failed' ? 'failed'
-                  : w.status === 'offline' ? 'offline'
-                  : (w.age_s !== null && w.age_s > 3 ? 'stale' : 'alive');
-      return `<tr><td><span class="dot ${state}"></span>${esc(w.id)}</td>
-        <td>${state}<br><small>seq ${w.seq ?? '-'} · ${w.age_s ?? '-'}s ago</small></td></tr>`;
-    }).join('');
-  }
+  renderDispatcher(d);
+  renderSystem(d.system);
+  renderConfig(d.config);
+  renderTests(d);
+  renderRuleSet(d.rule_set);
+  $('voterOnline').textContent = d.mqtt.enabled ? `${d.voter || 'not seen'}` : 'needs MQTT';
+  if (!d.mqtt.enabled) { $('workers').innerHTML = '<tr><td>MQTT not configured</td></tr>'; return; }
+  if (!d.mqtt.connected) { $('workers').innerHTML = '<tr><td>broker not connected</td></tr>'; return; }
+  if (!d.workers.length) { $('workers').innerHTML = '<tr><td>no workers yet</td></tr>'; return; }
+  $('workers').innerHTML = d.workers.map(w => {
+    const state = w.monitor === 'failed' ? 'failed'
+                : w.status === 'offline' ? 'offline'
+                : (w.age_s !== null && w.age_s > 3 ? 'stale' : 'alive');
+    return `<tr title="heartbeat seq ${w.seq ?? '-'}"><td><span class="dot ${state}"></span>${esc(w.id)}</td>
+      <td>${state} · ${w.age_s ?? '-'} s ago</td></tr>`;
+  }).join('');
 }
 
 (async () => {
+  renderFlow();
   const res = await (await fetch('/api/scenarios')).json();
   scenarios = res.scenarios;
+  if (res.params) PARAMS = res.params;
   $('scenarios').innerHTML = scenarios.map(s =>
-    `<button class="scenario" data-key="${s.key}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join('');
+    `<button class="scenario" data-key="${s.key}" title="${esc(s.description)}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join('');
   document.querySelectorAll('.scenario').forEach(b => b.onclick = () => select(b.dataset.key));
+  if (view) render(view);       // a view that arrived before the parameter names
   $('dispStart').onclick = () => dispatcherAction('start');
   $('dispStop').onclick = () => dispatcherAction('stop');
   $('dispLoop').onchange = async () => {
@@ -660,7 +817,7 @@ function renderPanels(d) {
       tracked = st.workers.tracked.worker_id;
       $('trackLabel').textContent = `tracking ${tracked}`;
       if (st.view) render(st.view);
-      else { view = null; placeholder(`${tracked} has no plan yet at this step.`); }
+      else { view = null; renderFlow(); placeholder(`${tracked} has no plan yet at this step.`); }
     };
     return;
   }
