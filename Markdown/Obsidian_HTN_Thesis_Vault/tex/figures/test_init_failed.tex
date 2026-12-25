@@ -1,4 +1,4 @@
-% Test case 5: unsuccessful node initialization (UML sequence diagram)
+% Test case 4: unsuccessful node initialization (UML sequence diagram)
 % include with \input{figures/test_init_failed}
 % Styles: figures/figure_styles.tex
 \begin{figure}[H]
@@ -34,7 +34,7 @@
     \node[rcv] at (\xa,-4.5) {};
     \node[exec] at (\xa,-5.2) {compute plan};
     \node[exec] at (\xc,-5.2) {compute plan};
-    \draw[msg] (\xa,-5.95) -- node[mlbl, above, pos=0.15] {hashes} (\xv,-5.95);
+    \draw[msg] (\xa,-5.95) -- node[mlbl, above, pos=0.15] {task sets} (\xv,-5.95);
     \draw[msg] (\xc,-6.25) -- (\xv,-6.25);
     \node[exec, bad] at (\xv,-7.05) {waiting at sync2\\for worker-2};
 
@@ -42,7 +42,7 @@
     \node[result, bad] at (4.6,-7.6) {first voting cycle blocked, no failure detected};
   \end{tikzpicture}
 
-  \caption{Test case 5: unsuccessful initialization of worker-2. Messages are
+  \caption{Test case 4: unsuccessful initialization of worker-2. Messages are
     relayed by the MQTT broker, which is omitted here for clarity.}
   \label{fig:test-init-failed}
 \end{figure}

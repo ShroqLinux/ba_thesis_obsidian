@@ -27,8 +27,9 @@ Topics (WORKER_ID defaults to the container hostname):
                                   process exits; Docker restarts the container)
     sead/workers/<id>/fault       subscribed: test cases (test_cases.py):
                                   "heartbeat_failure"       stop heartbeats and planning
-                                  "corrupted_transmission"  alter one global parameter of
-                                                            the next task set on its way out
+                                  "corrupted_transmission VAR"  alter local parameter VAR
+                                                            of the next task set on its way
+                                                            out, by 5 eps (out of tolerance)
                                   "restart_failure"         (retained) as heartbeat_failure;
                                                             every later start-up aborts
                                   "init_failure"            (retained) restart; the
@@ -104,21 +105,29 @@ def log(msg):
     print(f'[{WORKER_ID}] {msg}', flush=True)
 
 
-def corrupt(result):
-    """Test case "corrupted transmission": the plan is correct, but one
-    global parameter of the task set is altered on its way to the voter
-    (its last character changed, like a flipped bit). Returns the altered
-    copy and the task it affects."""
+def corrupt(result, var):
+    """Test case "corrupted transmission": the plan is correct, but local
+    parameter `var` of the task set is altered on its way to the voter, by
+    5 eps of that parameter (a position along x, an angle modulo 360 deg).
+    Returns the altered copy and the task it affects (None if no task of the
+    plan has that parameter)."""
     result = copy.deepcopy(result)
-    tasks = result['tasks']
-    t = tasks[len(tasks) // 2]
-    p = next((p for p in t['params'] if p['scope'] == 'global'), None)
-    if p is not None:
-        v = str(p['value'])
-        p['value'] = v[:-1] + chr(ord(v[-1]) ^ 1)
-        log(f'TEST CASE: {t["task_id"]} {t["name"]}: parameter {p["name"]} corrupted in '
-            f'transmission ({v} → {p["value"]})')
-    return result, t
+    for t in result['tasks']:
+        p = next((p for p in t['params'] if p['scope'] == 'local' and p['name'] == var), None)
+        if p is None:
+            continue
+        off, v = 5 * LOCAL[var]['eps'], p['value']
+        if isinstance(v, list):
+            p['value'] = [round(v[0] + off, 1), v[1]]
+        elif LOCAL[var]['kind'] == 'angle':
+            p['value'] = round((v + off) % 360.0, 1) % 360.0
+        else:
+            p['value'] = round(v + off, 1)
+        log(f'TEST CASE: {t["task_id"]} {t["name"]}: local parameter {var} corrupted in '
+            f'transmission ({fmt(var, v)} -> {fmt(var, p["value"])})')
+        return result, t
+    log(f'TEST CASE: no task with local parameter {var}: task set sent unaltered')
+    return result, None
 
 
 def main():
@@ -133,7 +142,7 @@ def main():
             'failed': set(),           # nodes reported failed; suspended until each is ready
             'started': False,          # start-up completed (online, heartbeats, planning)
             'startup_fault': None,     # retained fault seen during start-up
-            'corrupt_next': False,     # test case: corrupt the next task set
+            'corrupt_next': None,      # test case: local parameter to corrupt in the next task set
             'outlier_next': None}      # test case: (sensor, offset) for the next input task
     startup_changed = threading.Event()
     gate = {'gen': 0}                  # bumped by every new task / suspension
@@ -167,10 +176,13 @@ def main():
         sent, fault = result, dict(fault or {})
         if mode['corrupt_next'] and result['tasks']:
             mode['corrupt_next'] = False
-            sent, t = corrupt(result)
-            fault = {'test_fault': 'corrupted_transmission', 'task_id': t['task_id']}
+            var, mode['corrupt_next'] = mode['corrupt_next'], None
+            sent, t = corrupt(result, var)
+            if t is not None:
+                fault = {'test_fault': 'corrupted_transmission', 'task_id': t['task_id'],
+                         'parameter': var}
         client.publish(TOPIC_PLAN_RESULT, json.dumps(sent), qos=1)
-        note = (f' (test fault: {fault["task_id"]} altered in transmission)'
+        note = (f' (test fault: {fault["task_id"]} {fault["parameter"]} altered in transmission)'
                 if fault.get('test_fault') == 'corrupted_transmission'
                 else f' (test fault: {fault["text"]})' if fault else '')
         fault.pop('text', None)
@@ -209,9 +221,14 @@ def main():
                 log(f'TEST CASE: {fault} (no more heartbeats or planning)')
                 activity('hung', f'no heartbeats, no planning '
                          f'(test fault: {fault.replace("_", " ")})', test_fault=fault)
-            elif fault == 'corrupted_transmission':
-                mode['corrupt_next'] = True
-                log('TEST CASE: the next task set is corrupted in transmission')
+            elif fault.split()[0:1] == ['corrupted_transmission']:
+                var = (fault.split() + ['heading'])[1]
+                if var in LOCAL:
+                    mode['corrupt_next'] = var
+                    log(f'TEST CASE: local parameter {var} of the next task set is corrupted '
+                        f'in transmission')
+                else:
+                    log(f'invalid test fault {fault!r}')
             elif fault.startswith('sensor_outlier '):
                 try:
                     _, var, offset = fault.split()

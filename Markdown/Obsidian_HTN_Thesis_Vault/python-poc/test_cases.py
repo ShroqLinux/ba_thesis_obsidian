@@ -209,23 +209,27 @@ class HeartbeatFailure(TestCase):
 # Test case 2: corrupted transmission to the voter
 
 class CorruptedTransmission(TestCase):
-    """All workers plan correctly, but one hash of the target worker's hash
-    set is altered on its way to the voter. Expected: the voter confirms the
-    majority plan of the other two (the fault is masked) and attributes the
-    deviation to the target worker, although its planning was correct; the
-    monitor detects nothing, no restart."""
+    """All workers plan correctly, but on the way to the voter one local
+    parameter of every worker's task set is altered beyond its tolerance,
+    a different parameter for each worker. Every parameter still has two
+    correct values. Expected: the voter compiles the final plan from the
+    correct values (each fault is masked) and outvotes all three workers,
+    although none has failed; the monitor detects nothing, no restart."""
 
     key = 'corrupted_transmission'
     title = '2 · Corrupted transmission to voter'
     scenario = 'emitting'
+    # worker -> local parameter altered in its task set (each in a different task)
+    corrupted = {'worker-1': 'heading', 'worker-2': 'radar_bearing', 'worker-3': 'fuel'}
     phases = {
         'idle':       ('not run', 'ok'),
-        'armed':      ('fault armed: the next hash set is corrupted in transmission', 'warn'),
+        'armed':      ('fault armed: the next task sets are corrupted in transmission', 'warn'),
         'dispatched': ('dispatcher sent the input task: planning', 'info'),
-        'corrupted':  ('hash set corrupted on its way to the voter', 'warn'),
-        'masked':     ('voter confirmed the majority plan: fault masked', 'info'),
-        'completed':  ('cycle completed with the correct plan; deviation recorded '
-                       'against a node that has not failed', 'ok'),
+        'corrupted':  ('task sets corrupted on their way to the voter', 'warn'),
+        'masked':     ('voter compiled the final plan from the correct values: faults masked',
+                       'info'),
+        'completed':  ('cycle completed with the correct plan; all three workers outvoted '
+                       'although none has failed', 'ok'),
         'unexpected': ('unexpected result (see log)', 'fail'),
     }
     start_phase = 'armed'
@@ -233,36 +237,47 @@ class CorruptedTransmission(TestCase):
     needs_idle_dispatcher = True
 
     @property
+    def workers(self):
+        return sorted(self.corrupted)
+
+    @property
     def description(self):
-        return (f'All workers plan correctly; one hash of {self.worker}\'s hash set is altered '
-                f'on its way to the voter. The voter masks it with the 2-of-3 majority but '
-                f'attributes the deviation to {self.worker}; no node failure.')
+        alt = ', '.join(f'{w}: {v}' for w, v in sorted(self.corrupted.items()))
+        return (f'All workers plan correctly; on the way to the voter one local parameter of '
+                f'each task set is altered beyond its tolerance ({alt}). The voter masks the '
+                f'faults with the 2-of-3 majority of every parameter but outvotes all three '
+                f'workers; no node failure.')
 
     def commands(self, request_id):
-        return [cmd(topic_fault(self.worker), self.key),
-                self.dispatch(self.scenario, request_id, after=0.5)]
+        return [cmd(topic_fault(w), f'{self.key} {v}') for w, v in sorted(self.corrupted.items())] \
+            + [self.dispatch(self.scenario, request_id, after=0.5)]
 
     def start_message(self):
-        return f'{self.worker}: the next hash set will be corrupted in transmission'
+        return ('the next task sets will be corrupted in transmission: '
+                + ', '.join(f'{w} {v}' for w, v in sorted(self.corrupted.items())))
 
     def follow(self, topic, data, run):
-        w, phase = self.worker, run['phase']
+        phase = run['phase']
         if topic == TOPIC_VOTER_EVENTS and self._rid(data, run) and data.get('state') in FINAL_VOTES:
-            dissent = [t['task_id'] for t in data.get('tasks', []) if w in t.get('dissent', [])]
-            verdict = f'voter: {data["state"]}: {data.get("reason")}'
-            if data['state'] == 'confirmed' and dissent:
-                return 'masked', verdict, False
-            return 'unexpected', verdict, False
+            # every worker outvoted exactly at its altered parameter
+            out = {}
+            for t in data.get('tasks', []):
+                for lp in t.get('locals', []):
+                    for w in lp.get('dist', {}):
+                        if w not in lp.get('accepted', []):
+                            out.setdefault(w, []).append(lp['name'])
+            got = ', '.join(f'{w} at {"/".join(v)}' for w, v in sorted(out.items())) or 'none'
+            verdict = f'voter: {data["state"]}; outvoted: {got}'
+            ok = data['state'] == 'confirmed' and out == {w: [v] for w, v in self.corrupted.items()}
+            return ('masked' if ok else 'unexpected'), verdict, False
         r = self._report(topic, data)
         if r is None or phase not in self.busy_phases:
             return None
         node, st, mine = r['node'], r['state'], self._rid(r, run)
         if node == 'dispatcher' and st == 'sent' and mine:
             return 'dispatched', self._quote(r), False
-        if node == w and r.get('test_fault') == self.key and mine:
+        if node in self.corrupted and r.get('test_fault') == self.key and mine:
             return 'corrupted', self._quote(r), False
-        if node == 'voter' and st == 'received' and mine:
-            return None, self._quote(r), False
         if node == 'dispatcher' and st in ('passed', 'failed') and mine:
             return ('completed' if st == 'passed' and phase == 'masked' else 'unexpected'), \
                 self._quote(r), False
